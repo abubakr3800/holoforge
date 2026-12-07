@@ -1,0 +1,26 @@
+# Holoforge native API. Apache (XAMPP, Namecheap cPanel/LiteSpeed).
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Apache/CGI can drop the Authorization header; this keeps it for bearer tokens.
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  # Production: uncomment to force https.
+  # RewriteCond %{HTTPS} off
+  # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # Everything that is not a real file goes to the front controller.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^ index.php [L]
+</IfModule>
+
+# Nothing but index.php may be fetched directly: no source, config, SQL, tests, scripts or hidden files.
+<FilesMatch "\.(php|sql|md|sh|log|ini|json|lock|bak)$">
+  Require all denied
+</FilesMatch>
+<FilesMatch "^index\.php$">
+  Require all granted
+</FilesMatch>
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>

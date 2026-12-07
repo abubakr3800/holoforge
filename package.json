@@ -1,0 +1,11 @@
+{
+  "name": "holoforge",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/web"
+  ],
+  "scripts": {
+    "test": "tools/test-all.sh"
+  }
+}

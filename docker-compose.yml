@@ -1,0 +1,52 @@
+# Local/staging stack. Production notes in docs/DATABASE.md (managed MySQL or a replica set recommended).
+#
+# Host port for MySQL: 3306 by default. If something else owns 3306 (XAMPP/MariaDB on Windows is the usual culprit),
+# put HF_DB_HOST_PORT=3307 in .env. Containers always talk to each other on mysql:3306, so DB_PORT stays 3306.
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--defaults-extra-file=/etc/mysql/conf.d/hf.cnf"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${DB_DATABASE:-holoforge}
+      MYSQL_USER: ${DB_USERNAME:-hf}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-hf}
+    volumes: [mysql-data:/var/lib/mysql, ./infra/mysql/hf.cnf:/etc/mysql/conf.d/hf.cnf:ro]
+    ports: ["127.0.0.1:${HF_DB_HOST_PORT:-3306}:3306"]
+    healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"], interval: 5s, retries: 20 }
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redis-data:/data]
+  php:
+    build: { context: ., dockerfile: infra/php/Dockerfile }
+    volumes:
+      - ./apps/api:/var/www/html
+      - asset-data:/var/www/html/storage/app
+      # The JSON Schema lives outside apps/api, so it must be mounted explicitly (the container only sees apps/api otherwise).
+      - ./packages/schema/schema:/packages/schema/schema:ro
+    environment:
+      HF_SCHEMA_PATH: /packages/schema/schema/project.v2.schema.json
+    depends_on: { mysql: { condition: service_healthy }, redis: { condition: service_started } }
+    env_file: [.env]
+  horizon:
+    build: { context: ., dockerfile: infra/php/Dockerfile }
+    command: php artisan horizon
+    volumes:
+      - ./apps/api:/var/www/html
+      - asset-data:/var/www/html/storage/app
+      - ./packages/schema/schema:/packages/schema/schema:ro
+    environment:
+      HF_SCHEMA_PATH: /packages/schema/schema/project.v2.schema.json
+    depends_on: [php]
+    env_file: [.env]
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes: [./apps/api:/var/www/html:ro, ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro]
+    depends_on: [php]
+  # Phase 6: Node (glTF-Transform, gltfpack, toktx, validator) + Blender (FBX) workers consuming the hf:exports stream.
+  # export-worker:
+  #   build: ./workers/export
+  #   env_file: [.env]
+volumes: { mysql-data: {}, redis-data: {}, asset-data: {} }

@@ -1,0 +1,23 @@
+{
+  "name": "@holoforge/plan-kernel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "clipper2-js": "^1.2.4",
+    "earcut": "3.0.2"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "@types/node": "^22.0.0",
+    "fast-check": "^3.23.0",
+    "typescript": "^5.9.3",
+    "vite": "8.3.6",
+    "vitest": "^5.1.0"
+  }
+}

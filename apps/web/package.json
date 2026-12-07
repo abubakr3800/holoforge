@@ -1,0 +1,27 @@
+{
+  "name": "@holoforge/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "test:contract": "HF_CONTRACT_URL=${HF_CONTRACT_URL:-} vitest run src/server/contract.test.ts",
+    "dev:api": "node dev-server/server.mjs"
+  },
+  "dependencies": {
+    "@holoforge/plan-kernel": "*",
+    "immer": "11.2.9",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/three": "0.187.0",
+    "typescript": "^5.9.3",
+    "vite": "8.3.6",
+    "vitest": "^5.1.0"
+  }
+}

@@ -1,0 +1,15 @@
+[mysqld]
+character-set-server = utf8mb4
+collation-server     = utf8mb4_0900_ai_ci
+max_allowed_packet   = 256M            # scene payloads are blobs
+# ---- tune per host: buffer pool ~60-70% of RAM on a dedicated DB box ----
+innodb_buffer_pool_size = 2G
+innodb_redo_log_capacity = 2G
+innodb_io_capacity       = 2000
+innodb_flush_log_at_trx_commit = 1     # durable commits (project history is the product)
+sync_binlog              = 1
+binlog_expire_logs_seconds = 604800
+innodb_lock_wait_timeout = 10          # project row locks are held for milliseconds; fail fast, the client retries
+table_open_cache         = 4000
+slow_query_log           = 1
+long_query_time          = 0.2

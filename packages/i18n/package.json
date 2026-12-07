@@ -1,0 +1,8 @@
+{
+  "name": "@holoforge/i18n",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { "./en": "./locales/en.json", "./ar": "./locales/ar.json" },
+  "scripts": { "check": "node scripts/check.mjs", "test": "node scripts/check.mjs" }
+}

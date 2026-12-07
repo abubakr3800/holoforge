@@ -1,0 +1,141 @@
+{
+    "schema": "holoforge.project/2",
+    "module": "lighting",
+    "units": "m",
+    "upAxis": "Y",
+    "intensityUnit": "legacy-r128",
+    "environment": {
+        "id": "env_aura_mall",
+        "sky": "dusk",
+        "exposure": 1.15
+    },
+    "fixtureTypes": [
+        {
+            "id": "grazer",
+            "name": "Grazer"
+        },
+        {
+            "id": "washer",
+            "name": "Washer"
+        },
+        {
+            "id": "uplight",
+            "name": "Uplight"
+        },
+        {
+            "id": "downlight",
+            "name": "Downlight"
+        },
+        {
+            "id": "updown",
+            "name": "Up/Down"
+        },
+        {
+            "id": "flood",
+            "name": "Flood"
+        }
+    ],
+    "fixtures": {
+        "cols": [
+            "t",
+            "x",
+            "y",
+            "z",
+            "tx",
+            "ty",
+            "tz",
+            "rgb",
+            "i",
+            "a",
+            "p",
+            "on",
+            "g"
+        ],
+        "rows": [
+            [
+                0,
+                4.1,
+                0.2,
+                21,
+                4.1,
+                14,
+                15,
+                16764040,
+                3.5,
+                20,
+                0.8,
+                1,
+                0
+            ],
+            [
+                5,
+                -6,
+                0.3,
+                30.5,
+                -6,
+                9,
+                12,
+                16777215,
+                6,
+                45,
+                0.5,
+                0,
+                0
+            ],
+            [
+                4,
+                12.25,
+                6,
+                18,
+                12.25,
+                6,
+                14,
+                8438015,
+                2.5,
+                22,
+                0.8,
+                1,
+                0
+            ]
+        ]
+    },
+    "groups": [],
+    "materials": [
+        {
+            "id": "m_stone",
+            "source": "builtin",
+            "key": "stone",
+            "baseColor": "#d9d4cc",
+            "roughness": 0.85,
+            "metalness": 0,
+            "emissive": "#000000",
+            "emissiveIntensity": 0
+        },
+        {
+            "id": "m_glass",
+            "source": "builtin",
+            "key": "glass",
+            "baseColor": "#9fb7c4",
+            "roughness": 0.1,
+            "metalness": 0.2,
+            "emissive": "#000000",
+            "emissiveIntensity": 0
+        },
+        {
+            "id": "m_sign",
+            "source": "builtin",
+            "key": "sign",
+            "baseColor": "#ffffff",
+            "roughness": 0.4,
+            "metalness": 0,
+            "emissive": "#ffc880",
+            "emissiveIntensity": 2.5
+        }
+    ],
+    "assignments": {},
+    "led": {
+        "on": 1,
+        "c": "#ffc880",
+        "i": 3
+    }
+}
