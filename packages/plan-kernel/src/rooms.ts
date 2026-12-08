@@ -17,7 +17,7 @@ export type IssueCode =
   | 'ring.duplicateVertex' | 'ring.selfCrossing' | 'ring.zeroArea' | 'ring.missingVertex'
   | 'room.badHeight' | 'room.overlap' | 'room.badSize' | 'vertex.notFound' | 'vertex.tooClose' | 'room.notRectangle' | 'room.attachLoop' | 'room.divideMiss'
   | 'opening.notFound' | 'opening.edgeMissing' | 'opening.badSize' | 'opening.outOfEdge' | 'opening.tooTall' | 'opening.overlap' | 'opening.dropped' | 'material.badValue' | 'material.badImage'
-  | 'stair.invalid' | 'fixture.invalid' | 'ies.invalid' | 'level.invalid';
+  | 'stair.invalid' | 'model.invalid' | 'prop.notFound' | 'fixture.invalid' | 'ies.invalid' | 'level.invalid';
 
 /** One problem found. `code` is translated by the UI (AR/EN); `message` is the English text for logs and tests. */
 export interface Issue {

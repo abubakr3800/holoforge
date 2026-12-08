@@ -3,6 +3,14 @@
  * The editor builds the layout, connects the plan canvas and panels to the store, keeps language/theme on <html>,
  * and saves the project to the library shortly after every change (and on Ctrl+S, and when you leave).
  */
+import { shareWalls } from './import/shareWalls';
+import { addDoors } from './import/doorsFromArcs';
+import { bounds } from './import/dxf';
+import { roomsFromLines } from './import/roomsFromLines';
+import { wallLines } from './import/wallLines';
+import { cadImportDialog } from './ui/cadImportDialog';
+import { parseDxf, readCad, setUnderlay, toUnderlay, underlay } from './import/dxf';
+import { addModelProp, bbox, findLevel, importBuilding, roomRing, type BuildingImportResult } from '@holoforge/plan-kernel';
 import { buildDemo } from './demo';
 import { Autosave, type ConflictInfo } from './projects/autosave';
 import { Library, createLibrary } from './projects/library';
@@ -18,10 +26,13 @@ import { setLang, t, type Lang } from './i18n';
 import { Store } from './state/store';
 import { formatLength } from './units';
 import { h } from './ui/dom';
-import { toast } from './ui/toast';
+import { showIssues, toast } from './ui/toast';
+import { runEdit } from './ui/actions';
 import { statusbar, toolbar, topbar } from './ui/chrome';
 import { emptyState, renderDrawer, renderInspector, type DrawerTab } from './ui/panels';
 import { exportGlb } from './export/glb';
+import { GlbImportError, readGlbFile } from './import/glb';
+import { analyzeGlbBuilding } from './import/buildingFromGlb';
 import { PlanView } from './views/plan2d/planView';
 import { View3D } from './views/view3d/view3d';
 import { WalkView } from './views/walk/walkView';
@@ -100,7 +111,81 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
         try { const plan = JSON.parse(await file.text()); if (!isPlan(plan)) throw new Error('schema'); store.load(plan); autosave.touch(); planView?.fit(); }
         catch { toast(t('builder.export.failed'), 'error'); }
       },
-      back: ctx.goBack,
+      importGlb: async (file, reference) => {
+        try {
+          const glb = await readGlbFile(file);
+          const { plan, levelId } = store.state;
+          const pts = (findLevel(plan, levelId)?.rooms ?? []).flatMap((r) => roomRing(plan, r) ?? []);
+          const b = pts.length ? bbox(pts) : { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+          const done = runEdit(store, (p) => addModelProp(p, levelId, glb, { position: [(b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2], reference }));
+          if (done.ok) { toast(t('builder.models.added', { name: glb.name })); (planView ?? view3d)?.fit(); }
+        } catch (e) {
+          toast(t(`builder.models.${e instanceof GlbImportError ? e.code : 'parse'}`), 'error');
+        }
+      },
+      importBuilding: async (file) => {
+        try {
+          const analysis = await analyzeGlbBuilding(await file.arrayBuffer());
+          if (!analysis.levels.length) { toast(t(analysis.warnings[0]?.code === 'building.tooComplex' ? 'builder.models.tooComplex' : 'builder.models.noFloors'), 'error'); return; }
+          const box: { r: BuildingImportResult | null } = { r: null };
+          store.edit((p) => { box.r = importBuilding(p, analysis); });
+          const r = box.r;
+          if (!r || r.levels === 0) { showIssues(r?.issues ?? []); return; }
+          toast(t('builder.models.built', { levels: r.levels, rooms: r.rooms }));
+          if (r.skipped) toast(t('builder.models.skippedRooms', { count: r.skipped }), 'warn');
+          for (const w of analysis.warnings) if (w.code === 'building.holesDropped') toast(t('builder.models.holesDropped', { count: w.params.count }), 'warn');
+          (planView ?? view3d)?.fit();
+        } catch (e) {
+          toast(t(`builder.models.${e instanceof GlbImportError ? e.code : 'parse'}`), 'error');
+        }
+      },
+      importCad: async (file) => {
+        const ar = document.documentElement.lang === 'ar';
+        try {
+          const { segs, layers, arcs, arcSegs, unit } = parseDxf(await readCad(file));
+          if (!segs.length) throw new Error(ar ? 'مفيش خطوط في الرسمة دي' : 'No lines found in this drawing');
+          const [x0, y0, x1, y1] = bounds(segs);
+          const choice = await cadImportDialog(file.name, x1 - x0, y1 - y0, unit);
+          if (!choice) return;
+          const k = choice.unit;
+          const u = toUnderlay(segs, k); // centred on the same bounds as below
+          // Door swings in underlay metres (y up); every layer is read, the user deletes what is not a room.
+          const pt = (i: number): [number, number] => [(arcs[i]! - (x0 + x1) / 2) * k, (arcs[i + 1]! - (y0 + y1) / 2) * k];
+          let swings = Array.from({ length: arcs.length / 6 }, (_, i) => ({ hinge: pt(i * 6), ends: [pt(i * 6 + 2), pt(i * 6 + 4)] as [[number, number], [number, number]], first: arcSegs[i * 2]!, end: arcSegs[i * 2 + 1]! }));
+          let rooms: [number, number][][] = [], failure: Error | null = null;
+          if (choice.rooms) {
+            try { rooms = shareWalls(roomsFromLines(wallLines(u.data, layers, swings), { minArea: choice.minArea }), 0.1); } catch (e) { failure = e as Error; }
+          }
+          if (rooms.length && choice.center) {
+            // The drawing's centre is not the rooms' centre (strays, title blocks), so centre the rooms and move the underlay with them.
+            const xs = rooms.flatMap((r) => r.map((p) => p[0])), zs = rooms.flatMap((r) => r.map((p) => p[1]));
+            const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+            rooms = rooms.map((r) => r.map(([x, z]) => [+(x - cx).toFixed(3), +(z - cz).toFixed(3)] as [number, number]));
+            for (let i = 0; i < u.data.length; i += 2) { u.data[i] = u.data[i]! - cx; u.data[i + 1] = u.data[i + 1]! + cz; }
+            const mv = (p: [number, number]): [number, number] => [p[0] - cx, p[1] + cz];
+            swings = swings.map((w) => ({ ...w, hinge: mv(w.hinge), ends: [mv(w.ends[0]), mv(w.ends[1])] as [[number, number], [number, number]] }));
+          }
+          setUnderlay(u.data);
+          store.set({ mode: 'plan' });
+          mountCanvas(); planView?.fit(); empty.hidden = true;
+          toast(`${file.name}: ${u.w.toFixed(1)} × ${u.d.toFixed(1)} m`);
+          if (failure) throw failure;
+          if (!choice.rooms) return;
+          if (!rooms.length) { toast(ar ? 'ما لقيتش غرف مقفولة؛ ارسمها بـ P فوق الخلفية' : 'No closed rooms found; draw them with P over the underlay', 'warn'); return; }
+          const plan = (p: [number, number]): [number, number] => [p[0], -p[1]];
+          const box: { r: BuildingImportResult | null } = { r: null };
+          let doors = 0;
+          store.edit((p) => {
+            box.r = importBuilding(p, { levels: [{ floorY: 0, height: 3, slab: 0.2, rooms }], wallThickness: 0.1, warnings: [] });
+            doors = addDoors(p, swings.map((w) => ({ hinge: plan(w.hinge), ends: [plan(w.ends[0]), plan(w.ends[1])] })));
+          });
+          if (!box.r?.rooms) { showIssues(box.r?.issues ?? []); return; }
+          toast(t('builder.models.built', { levels: box.r.levels, rooms: box.r.rooms }));
+          if (doors) toast(ar ? `أبواب: ${doors}` : `Doors: ${doors}`);
+          planView?.fit();
+        } catch (e) { toast((e as Error).message, 'error'); }
+      },
+      back: () => { setUnderlay(null); ctx.goBack(); },
       save: () => void autosave.flush(),
     });
     topBarRef = topBar; topBar.setSave(autosave.state);
@@ -133,7 +218,7 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
       renderInspector(inspector, store);
       renderDrawer(drawer, store, tab, search, (k) => { tab = k; refresh(); }, (s) => { search = s; refreshDrawer(); });
       const level = store.state.plan.levels.find((l) => l.id === store.state.levelId);
-      empty.hidden = (level?.rooms.length ?? 0) > 0 || store.state.tool !== 'select' || store.state.mode !== 'plan';
+      empty.hidden = underlay !== null || (level?.rooms.length ?? 0) > 0 || (level?.props.length ?? 0) > 0 || store.state.tool !== 'select' || store.state.mode !== 'plan';
     };
     const refreshDrawer = () => {
       renderDrawer(drawer, store, tab, search, (k) => { tab = k; refresh(); }, (s) => { search = s; refreshDrawer(); });

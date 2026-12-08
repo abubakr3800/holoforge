@@ -9,7 +9,7 @@ const LOGO_RATIO = 0.445; // SC brand: logo width : height = 1 : 0.445 (never st
 const LOGO_W = 76;
 
 export interface TopbarActions {
-  fit(): void; exportJson(): void; exportGlb(): void; importJson(file: File): void; back(): void; save(): void;
+  fit(): void; exportJson(): void; exportGlb(): void; importJson(file: File): void; importGlb(file: File, reference: boolean): void; importBuilding(file: File): void; importCad(file: File): void; back(): void; save(): void;
 }
 
 export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement; sync: () => void; setSave: (s: SaveState) => void } {
@@ -36,9 +36,17 @@ export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement;
   const syncHistory = () => { undoBtn.disabled = store.state.undoCount === 0; redoBtn.disabled = store.state.redoCount === 0; syncModes(); };
   syncHistory();
   const fileInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e: Event) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) actions.importJson(f); } });
+  const glbInput = (reference: boolean) => h('input', { type: 'file', accept: '.glb,model/gltf-binary', hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) actions.importGlb(f, reference); } });
+  const glbModelInput = glbInput(false), glbShellInput = glbInput(true);
+  const glbBuildingInput = h('input', { type: 'file', accept: '.glb,model/gltf-binary', hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) actions.importBuilding(f); } });
+  const cadInput = h('input', { type: 'file', accept: '.dxf,.dwg', hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) actions.importCad(f); } });
   const menu = h('div', { class: 'menu', hidden: true },
+    h('button', { class: 'menu__item', onclick: () => { cadInput.click(); toggle(false); } }, icon('upload'), document.documentElement.lang === 'ar' ? 'استيراد DXF / DWG كخلفية' : 'Import DXF / DWG underlay'),
     h('button', { class: 'menu__item', onclick: () => { actions.exportJson(); toggle(false); } }, icon('download'), t('builder.export.json')),
     h('button', { class: 'menu__item', onclick: () => { fileInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importJson')),
+    h('button', { class: 'menu__item', onclick: () => { glbBuildingInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importBuilding')),
+    h('button', { class: 'menu__item', onclick: () => { glbModelInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importGlb')),
+    h('button', { class: 'menu__item', onclick: () => { glbShellInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importGlbShell')),
     h('button', { class: 'menu__item', onclick: () => { actions.exportGlb(); toggle(false); } }, icon('download'), t('builder.export.glb')),
     ...(['fbx', 'unity'] as const).map((k) => h('button', { class: 'menu__item', disabled: true, title: soon }, icon('download'), t(`builder.export.${k}`))));
   const exportBtn = h('button', { class: 'btn', 'aria-haspopup': 'menu', onclick: () => toggle(menu.hidden) }, icon('download'), t('builder.top.export'));
@@ -58,7 +66,7 @@ export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement;
     h('button', { class: 'btn', onclick: () => store.set({ lang: lang === 'en' ? 'ar' : 'en' }), 'aria-label': t('common.language'), lang: lang === 'en' ? 'ar' : 'en' }, lang === 'en' ? 'العربية' : 'EN'),
     h('button', { class: 'icon-btn', title: t('builder.top.theme'), 'aria-label': t('builder.top.theme'), onclick: () => store.set({ theme: theme === 'dark' ? 'light' : 'dark' }) }, icon(theme === 'dark' ? 'sun' : 'moon')),
     saveBtn,
-    h('div', { class: 'menu-wrap' }, exportBtn, menu, fileInput),
+    h('div', { class: 'menu-wrap' }, exportBtn, menu, fileInput, glbModelInput, glbShellInput, glbBuildingInput, cadInput),
     h('button', { class: 'btn btn--primary', disabled: true, title: soon }, icon('upload'), t('builder.top.publish')));
   return { el, sync: syncHistory, setSave };
 }

@@ -140,7 +140,10 @@
       "export": "Export",
       "importJson": "Import environment JSON",
       "publish": "Publish",
-      "fit": "Fit to content"
+      "fit": "Fit to content",
+      "importGlb": "Import GLB model",
+      "importGlbShell": "Import GLB as reference shell",
+      "importBuilding": "Import GLB as building (levels & rooms)"
     },
     "export": {
       "json": "Environment JSON",
@@ -232,6 +235,12 @@
       "material": {
         "badValue": "That value is not allowed.",
         "badImage": "The picture is missing or too large."
+      },
+      "model": {
+        "invalid": "This model or its placement is not valid."
+      },
+      "prop": {
+        "notFound": "This model does not exist."
       }
     },
     "toolcard": {
@@ -445,6 +454,31 @@
       "keepMine": "Keep my version (replaces theirs)",
       "takeTheirs": "Take their version (my unsaved changes are lost)",
       "saveCopy": "Save mine as a new project"
+    },
+    "models": {
+      "title": "Imported models",
+      "hint": "Models sit on the floor of this level. A reference shell is drawn see-through and is not exported.",
+      "x": "X position",
+      "z": "Z position",
+      "elevation": "Height above floor",
+      "rotation": "Rotation",
+      "scale": "Scale",
+      "reference": "Reference shell (see-through, not exported)",
+      "duplicate": "Duplicate",
+      "delete": "Delete",
+      "added": "Model added: {name}",
+      "deleted": "Model removed",
+      "size": "{x} × {y} × {z} m",
+      "tooBig": "This model is larger than 4 MB. Reduce it in a 3D editor (fewer polygons, smaller textures) and try again.",
+      "notGlb": "This is not a binary glTF file. Export it as .glb.",
+      "draco": "This model uses Draco compression, which is not supported yet. Export it without Draco (Meshopt works).",
+      "empty": "This model has no geometry.",
+      "parse": "The model could not be read.",
+      "built": "Built {levels, plural, one {# level} other {# levels}} and {rooms, plural, one {# room} other {# rooms}} from the model.",
+      "noFloors": "No floors were found: the model needs flat floors with walls standing on them.",
+      "tooComplex": "This model has too many triangles to read.",
+      "holesDropped": "{count, plural, one {A floor has an opening (a courtyard or stairwell) that was filled in.} other {# floors have openings (courtyards or stairwells) that were filled in.}}",
+      "skippedRooms": "{count, plural, one {One room outline was skipped because it is not valid.} other {# room outlines were skipped because they are not valid.}}"
     }
   }
 }

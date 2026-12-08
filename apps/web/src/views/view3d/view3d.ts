@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { bbox, findLevel, roomRing, type Vec2 } from '@holoforge/plan-kernel';
+import { bbox, findLevel, propFootprint, roomRing, type Vec2 } from '@holoforge/plan-kernel';
 import type { Store } from '../../state/store';
 import { t } from '../../i18n';
 import { h } from '../../ui/dom';
@@ -113,7 +113,8 @@ export class View3D {
 
   private extent(): { center: THREE.Vector3; radius: number } {
     const { plan, levelId } = this.store.state;
-    const pts: Vec2[] = (findLevel(plan, levelId)?.rooms ?? []).flatMap((r) => roomRing(plan, r) ?? []);
+    const level = findLevel(plan, levelId);
+    const pts: Vec2[] = [...(level?.rooms ?? []).flatMap((r) => roomRing(plan, r) ?? []), ...(level?.props ?? []).flatMap((p) => propFootprint(plan, p) ?? [])];
     if (!pts.length) return { center: new THREE.Vector3(5, 0, 3), radius: 8 };
     const b = bbox(pts);
     return { center: new THREE.Vector3((b.minX + b.maxX) / 2, 1, (b.minZ + b.maxZ) / 2), radius: Math.max(Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2, 2) };

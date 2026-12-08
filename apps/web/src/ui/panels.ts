@@ -1,5 +1,5 @@
 /** Left drawer (levels, rooms, library), right inspector, and the empty-state card. */
-import { PRESETS, playerConfig, setExteriorFinish, setFinish, type MaterialPatch, type Surface, type SurfaceMaterial, bbox, detachRoom, removeOpening, updateOpening, type Opening, findLevel, moveVertex, rectOf, removeRoom, roomRing, setAttach, setRoomSize, setWallThickness, signedArea, type Level, type Room } from '@holoforge/plan-kernel';
+import { PRESETS, addProp, playerConfig, removeProp, updateProp, type Prop, type PropPatch, setExteriorFinish, setFinish, type MaterialPatch, type Surface, type SurfaceMaterial, bbox, detachRoom, removeOpening, updateOpening, type Opening, findLevel, moveVertex, rectOf, removeRoom, roomRing, setAttach, setRoomSize, setWallThickness, signedArea, type Level, type Room } from '@holoforge/plan-kernel';
 import type { Store } from '../state/store';
 import { getLang, pickName, t } from '../i18n';
 import { formatWithUnit } from '../units';
@@ -8,6 +8,7 @@ import { runEdit } from './actions';
 import { lengthField, numberField, readout, selectField, textField } from './fields';
 import { toast } from './toast';
 import { shrinkPicture } from '../render/textures';
+import { boxOf, deleteSelected, moveSelected, selectAllRooms, selectedRooms } from './selectionTools';
 
 const group = (title: string, ...kids: (Node | false)[]) => h('section', { class: 'group' }, h('h2', { class: 'small-head' }, title), ...kids);
 
@@ -22,14 +23,32 @@ export function renderInspector(host: HTMLElement, store: Store): void {
   const opening = selection.length === 1 ? level.openings.find((o) => o.id === selection[0]) : undefined;
   if (opening) host.append(openingGroup(store, level, opening));
   else if (room) host.append(roomGroup(store, level, room));
+  else if (selection.length > 1) host.append(multiGroup(store));
   else host.append(
     group(t('builder.inspector.plan'),
-      lengthField({ label: t('builder.inspector.wallThickness'), valueM: plan.wallThickness, unit, min: 0.01, max: 2, onCommit: (m) => runEdit(store, (p) => setWallThickness(p, m)) })),
+      lengthField({ label: t('builder.inspector.wallThickness'), valueM: plan.wallThickness, unit, min: 0.01, max: 2, onCommit: (m) => runEdit(store, (p) => setWallThickness(p, m)) }),
+      level.rooms.length > 1 && h('button', { class: 'btn', onclick: () => selectAllRooms(store) }, document.documentElement.lang === 'ar' ? 'تحديد كل الغرف (Ctrl+A)' : 'Select all rooms (Ctrl+A)')),
     levelGroup(store, level),
+    ...(level.props.length > 0 ? [modelsGroup(store, level)] : []),
     group(t('builder.materials.title'), finishRow(store, t('builder.materials.exterior'), plan.exteriorWall ? plan.materials?.[plan.exteriorWall] : undefined, (patch) => runEdit(store, (p) => setExteriorFinish(p, patch)))),
     walkGroup(store),
     h('p', { class: 'hint' }, t('builder.inspector.hint')),
   );
+}
+
+/** Several things selected: size of the group, and the actions that apply to all of them. */
+function multiGroup(store: Store): HTMLElement {
+  const ar = document.documentElement.lang === 'ar', { unit } = store.state;
+  const ids = selectedRooms(store), box = boxOf(store, ids);
+  return h('div', {},
+    group(ar ? `${store.state.selection.length} عنصر متحدد` : `${store.state.selection.length} selected`,
+      !!box && readout(`${t('builder.inspector.width')} × ${t('builder.inspector.depth')}`, `${formatWithUnit(box.maxX - box.minX, unit)} × ${formatWithUnit(box.maxZ - box.minZ, unit)}`),
+      !!box && readout(ar ? 'المركز' : 'Centre', `${formatWithUnit((box.minX + box.maxX) / 2, unit)} , ${formatWithUnit((box.minZ + box.maxZ) / 2, unit)}`),
+      h('p', { class: 'hint' }, ar ? 'اسحب أي غرفة متحددة لتحريك الكل، أو الأسهم (Shift = 1 م)، أو الزر ده لتحديد المسافة.' : 'Drag any selected room to move them all, use the arrow keys (Shift = 1 m), or the button below to type a distance.')),
+    h('div', { class: 'btn-row' },
+      ids.length > 0 && h('button', { class: 'btn btn--primary', onclick: () => void moveSelected(store) }, ar ? 'تحريك… (M)' : 'Move… (M)'),
+      h('button', { class: 'btn', onclick: () => store.set({ selection: [] }) }, t('builder.inspector.plan')),
+      h('button', { class: 'btn btn--danger', onclick: () => deleteSelected(store) }, ar ? 'مسح المحدد' : 'Delete selected')));
 }
 
 const PRESET_COLOR: Record<string, string> = { wood: '#c8a070', tiles: '#e8e8e8', concrete: '#bdbdbd', brick: '#b5594a', plaster: '#f2ede4', carpet: '#7a8aa0', marble: '#f0f0f0', none: '#cccccc' };
@@ -92,6 +111,30 @@ function walkGroup(store: Store): HTMLElement {
     numberField({ label: t('builder.walk.jumpSpeed'), value: cfg.jumpSpeed, unit: 'm/s', min: 0, max: 10, onCommit: (v) => set('jumpSpeed', v) }),
     numberField({ label: t('builder.walk.gravity'), value: cfg.gravity, unit: 'm/s²', min: 1, max: 30, onCommit: (v) => set('gravity', v) }),
     h('button', { class: 'btn', disabled: plan.player === undefined, onclick: () => store.edit((p) => { delete p.player; }) }, t('builder.walk.reset')));
+}
+
+/** Imported GLB models of this level: where each stands, how it is turned and scaled, and whether it is a see-through reference shell. */
+function modelsGroup(store: Store, level: Level): HTMLElement {
+  const { plan, unit } = store.state;
+  const set = (id: string, patch: PropPatch) => runEdit(store, (p) => updateProp(p, id, patch));
+  const one = (prop: Prop) => {
+    const model = plan.models?.[prop.asset];
+    const [sx, sy, sz] = (model?.size ?? [0, 0, 0]).map((v) => formatWithUnit(v * prop.scale, unit));
+    const at = (i: 0 | 1 | 2, m: number): [number, number, number] => { const next = [...prop.position] as [number, number, number]; next[i] = m; return next; };
+    return h('div', { class: 'prop' },
+      textField(prop.name ?? model?.name ?? prop.id, prop.name ?? model?.name ?? '', (v) => set(prop.id, { name: v.trim() }), 'auto'),
+      h('p', { class: 'hint' }, `${sx} × ${sy} × ${sz}`),
+      lengthField({ label: t('builder.models.x'), valueM: prop.position[0], unit, min: -100000, max: 100000, onCommit: (m) => set(prop.id, { position: at(0, m) }) }),
+      lengthField({ label: t('builder.models.z'), valueM: prop.position[2], unit, min: -100000, max: 100000, onCommit: (m) => set(prop.id, { position: at(2, m) }) }),
+      lengthField({ label: t('builder.models.elevation'), valueM: prop.position[1], unit, min: -1000, max: 1000, onCommit: (m) => set(prop.id, { position: at(1, m) }) }),
+      numberField({ label: t('builder.models.rotation'), value: Math.round((prop.rotationY * 180) / Math.PI * 1000) / 1000, unit: '°', min: -360, max: 360, onCommit: (v) => set(prop.id, { rotationY: (v * Math.PI) / 180 }) }),
+      numberField({ label: t('builder.models.scale'), value: prop.scale, unit: '×', min: 0.001, max: 1000, onCommit: (v) => set(prop.id, { scale: v }) }),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: prop.reference === true, onchange: (e: Event) => set(prop.id, { reference: (e.target as HTMLInputElement).checked }) }), t('builder.models.reference')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => runEdit(store, (p) => addProp(p, level.id, prop.asset, { position: [prop.position[0] + 0.5, prop.position[1], prop.position[2] + 0.5], rotationY: prop.rotationY, scale: prop.scale, reference: prop.reference, name: prop.name })) }, t('builder.models.duplicate')),
+        h('button', { class: 'btn btn--danger', onclick: () => { runEdit(store, (p) => removeProp(p, prop.id)); toast(t('builder.models.deleted')); } }, t('builder.models.delete'))));
+  };
+  return group(t('builder.models.title'), h('p', { class: 'hint' }, t('builder.models.hint')), ...level.props.map(one));
 }
 
 function levelGroup(store: Store, level: Level): HTMLElement {
@@ -222,6 +265,7 @@ export function renderDrawer(host: HTMLElement, store: Store, tab: DrawerTab, se
     const rooms = (level?.rooms ?? []).filter((r) => !q || `${r.name.en ?? ''} ${r.name.ar ?? ''} ${r.id}`.toLowerCase().includes(q));
     body.append(h('input', { class: 'search', type: 'search', placeholder: t('builder.drawer.search'), value: search, oninput: (e: Event) => setSearch((e.target as HTMLInputElement).value) }));
     body.append(h('p', { class: 'hint' }, t('builder.drawer.roomCount', { count: rooms.length })));
+    if (rooms.length > 1) body.append(h('button', { class: 'btn btn--ghost', onclick: () => selectAllRooms(store) }, document.documentElement.lang === 'ar' ? 'تحديد الكل' : 'Select all'));
     for (const r of rooms) {
       const ring = roomRing(plan, r) ?? [];
       body.append(h('button', { class: 'list-item' + (selection.includes(r.id) ? ' is-active' : ''), onclick: () => store.set({ selection: [r.id] }) },

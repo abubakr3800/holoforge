@@ -75,9 +75,20 @@ export interface Stair {
   turn?: 'left' | 'right';
 }
 
-/** An imported GLB model placed in a level (used from milestone E5). */
+/**
+ * An imported GLB model, stored once in `plan.models` and placed any number of times as props.
+ * `data` is the whole .glb as a data URL; `size` is its bounding box (x, y, z) in metres at scale 1.
+ */
+export interface ModelAsset { id: Id; name: string; data: string; bytes: number; size: [number, number, number] }
+
+/**
+ * An imported GLB model placed in a level. `asset` is a key of `plan.models`. `position` is [x, elevation above the level floor, z]
+ * of the middle of the model's footprint; the model is first moved so its lowest point is at y = 0 and its middle is at x = z = 0.
+ * `reference` marks a reference shell (a building shown ghosted behind the plan): it is not exported.
+ */
 export interface Prop {
   id: Id; asset: string; position: [number, number, number]; rotationY: number; scale: number; collides: boolean;
+  name?: string; reference?: boolean;
 }
 
 export interface Level {
@@ -114,6 +125,8 @@ export interface Plan {
   fixtures?: import('./fixtures').FixtureTable;
   /** Photometric (IES) profiles used by fixture types, by id. */
   ies?: Record<Id, import('./ies').IesProfile>;
+  /** Imported GLB models used by props (models.ts). */
+  models?: Record<Id, ModelAsset>;
 }
 
 export interface WalkStart { level: Id; room: Id; at?: Vec2; yaw?: number }

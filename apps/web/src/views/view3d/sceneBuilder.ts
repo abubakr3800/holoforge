@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { buildLevelMeshes, type Level, type MeshData, type Plan } from '@holoforge/plan-kernel';
 import { makeMaterial } from '../../render/textures';
+import { addProps } from './propsScene';
 
 type Part = 'floor' | 'wall' | 'ceiling' | 'slab' | 'door' | 'frame' | 'glass';
 export type Palette = Record<Part, THREE.ColorRepresentation>;
@@ -28,9 +29,10 @@ export function paletteFromCss(): Palette {
 /**
  * One group per level. Meshes are named like the kernel's: floor / wall / ceiling / slab / door / frame / glass, and
  * `floor@m1` etc. for surfaces with a finish (those use the plan's material, with its texture). Names carry over into the GLB.
- * `onImageReady` is called when a picture texture has finished loading, so the caller can redraw.
+ * `onImageReady` is called when a picture texture or an imported model has finished loading, so the caller can redraw.
+ * Imported GLB models are added as `prop-<id>` groups; a reference shell is left out when `includeReference` is false.
  */
-export function buildLevelGroup(plan: Plan, level: Level, palette: Palette, skip: readonly Part[] = [], onImageReady: () => void = () => undefined): THREE.Group {
+export function buildLevelGroup(plan: Plan, level: Level, palette: Palette, skip: readonly Part[] = [], onImageReady: () => void = () => undefined, includeReference = true): THREE.Group {
   const meshes = buildLevelMeshes(plan, level);
   const group = new THREE.Group();
   group.name = `level-${level.id}`;
@@ -46,6 +48,7 @@ export function buildLevelGroup(plan: Plan, level: Level, palette: Palette, skip
     mesh.name = key;
     group.add(mesh);
   }
+  addProps(group, plan, level, includeReference, onImageReady); // imported GLB models (3D view, walking and export all get them)
   return group;
 }
 

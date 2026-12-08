@@ -19,3 +19,5 @@ export * from './stairs';
 export * from './environment';
 export * from './ies';
 export * from './fixtures';
+export * from './models';
+export * from './building';

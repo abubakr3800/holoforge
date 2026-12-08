@@ -10,8 +10,12 @@
  *
  * Coordinates: a plan point [x, z] is drawn at three.js (x, -z), so plan z grows downward on screen.
  */
+import { deleteSelected, moveSelected, selectAllRooms, selectedRooms } from '../../ui/selectionTools';
+import { applyDrag, dragMoves, hitWall, insertCorner, type WallHit } from '../../tools/wallEdit';
+import { removeCorner } from '../../tools/removeCorner';
+import { bounds, underlay } from '../../import/dxf';
 import * as THREE from 'three';
-import { bbox, centroid, findLevel, pointInPolygon, roomRing, signedArea, wallRegion, type Id, type Room, type Vec2 } from '@holoforge/plan-kernel';
+import { bbox, centroid, findLevel, pointInPolygon, propFootprint, roomRing, signedArea, wallRegion, type Id, type Room, type Vec2 } from '@holoforge/plan-kernel';
 import type { Store } from '../../state/store';
 import { formatWithUnit } from '../../units';
 import { pickName, t } from '../../i18n';
@@ -20,7 +24,7 @@ import { createRoomTool } from '../../tools/roomBySize';
 import { snapPoint, type Snapped } from '../../tools/snap';
 import { emptyOverlay, type Tool } from '../../tools/types';
 import { toast } from '../../ui/toast';
-import { edgeFrame, moveRooms, openingDepths, removeOpening, removeRoom, type Opening } from '@holoforge/plan-kernel';
+import { edgeFrame, moveRooms, openingDepths, type Opening } from '@holoforge/plan-kernel';
 import { createOpeningTool } from '../../tools/openingTool';
 import { createAttachTool } from '../../tools/attachRoom';
 import { createDivideTool } from '../../tools/divideRoom';
@@ -69,6 +73,15 @@ export class PlanView {
     this.view = initial ?? { cx: 5, cz: 3, scale: 40, width: 1, height: 1 };
     this.camera.position.z = 5;
     this.scene.add(this.grid, this.content, this.overlayGroup);
+    if (underlay) {
+      const pos = new Float32Array((underlay.length / 2) * 3);
+      for (let i = 0, j = 0; i < underlay.length; i += 2, j += 3) { pos[j] = underlay[i]!; pos[j + 1] = underlay[i + 1]!; }
+      const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x8a8a8a, depthTest: false }));
+      lines.frustumCulled = false;
+      this.scene.add(lines);
+      this.cleanup.push(() => { geo.dispose(); lines.material.dispose(); });
+    }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.domElement.className = 'plan-canvas';
     this.labels.className = 'plan-labels';
@@ -105,7 +118,13 @@ export class PlanView {
   fit(): void {
     this.refreshEntries();
     const t = this.store.state.plan.wallThickness;
-    const boxes = this.entries.map((e) => e.box);
+    const level = findLevel(this.store.state.plan, this.store.state.levelId);
+    const propBoxes = (level?.props ?? []).flatMap((p) => { const r = propFootprint(this.store.state.plan, p); return r ? [bbox(r)] : []; });
+    const boxes = [...this.entries.map((e) => e.box), ...propBoxes];
+    if (underlay) {
+      const [minX, minY, maxX, maxY] = bounds(underlay);
+      boxes.push({ minX, minZ: -maxY, maxX, maxZ: -minY });
+    }
     const box: Box = boxes.length
       ? { minX: Math.min(...boxes.map((b) => b.minX)) - t, minZ: Math.min(...boxes.map((b) => b.minZ)) - t, maxX: Math.max(...boxes.map((b) => b.maxX)) + t, maxZ: Math.max(...boxes.map((b) => b.maxZ)) + t }
       : { minX: -1, minZ: -1, maxX: 11, maxZ: 7 };
@@ -216,6 +235,12 @@ export class PlanView {
     const { plan, levelId, selection } = this.store.state;
     const level = findLevel(plan, levelId);
     const fill = cssColor('--plan-room'), line = cssColor('--plan-line'), wall = cssColor('--plan-wall'), red = cssColor('--c-red');
+    for (const prop of level?.props ?? []) { // imported GLB models: their footprint, under the rooms
+      const ring = propFootprint(plan, prop);
+      if (!ring) continue;
+      this.content.add(this.mesh(this.shape(ring), red, 0.05, prop.reference ? 0.08 : 0.18));
+      this.content.add(this.outline(ring, red, 0.06));
+    }
     for (const e of this.entries) {
       const selected = selection.includes(e.room.id);
       const floorMat = plan.materials?.[e.room.finish?.floor ?? ''];
@@ -286,10 +311,17 @@ export class PlanView {
     this.redrawOverlay();
   }
 
+  private hover: Vec2 = [0, 0];
+
   private snapped(raw: Vec2, shift: boolean): Snapped {
     const { plan, snap } = this.store.state;
+    const near: Vec2[] = []; // drawing endpoints within 15 px of the cursor
+    if (underlay && snap) {
+      const r = 15 / this.view.scale;
+      for (let i = 0; i < underlay.length; i += 2) if (Math.abs(underlay[i]! - raw[0]) < r && Math.abs(-underlay[i + 1]! - raw[1]) < r) near.push([underlay[i]!, -underlay[i + 1]!]);
+    }
     return snapPoint(raw, {
-      vertices: [...Object.values(plan.vertices), ...(this.tool?.snapPoints() ?? [])], scale: this.view.scale,
+      vertices: [...Object.values(plan.vertices), ...(this.tool?.snapPoints() ?? []), ...near], scale: this.view.scale,
       step: gridSteps(this.view.scale).minor, enabled: snap, from: this.tool?.anchor(), constrain: shift && this.tool?.anchor() !== undefined,
     });
   }
@@ -418,6 +450,42 @@ export class PlanView {
   }
 
   private bindPointer(): void {
+    const track = (e: PointerEvent) => { this.hover = screenToWorld(this.view, e.offsetX, e.offsetY); };
+    this.renderer.domElement.addEventListener('pointermove', track);
+    // Wall and corner dragging. Capture phase, so it wins over room dragging when the pointer is on a wall.
+    const canvas = this.renderer.domElement;
+    let wall: { hit: WallHit; from: Vec2; preview: THREE.LineSegments } | null = null;
+    const moves = () => dragMoves(this.store.state.plan, wall!.hit, wall!.from, this.hover, this.store.state.snap);
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.tool || this.spaceDown || e.shiftKey || e.ctrlKey || e.metaKey) return;
+      track(e);
+      const hit = hitWall(this.store.state.plan, this.store.state.levelId, this.hover, 8 / this.view.scale);
+      if (!hit) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      const preview = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xeb1b26, depthTest: false }));
+      preview.frustumCulled = false; preview.renderOrder = 10;
+      this.scene.add(preview);
+      wall = { hit, from: [...this.hover] as Vec2, preview };
+      this.store.set({ selection: [hit.room] });
+    }, true);
+    canvas.addEventListener('pointermove', (e) => {
+      if (!wall) return;
+      e.stopImmediatePropagation(); track(e);
+      const next = moves(), { plan } = this.store.state;
+      const ring = findLevel(plan, this.store.state.levelId)?.rooms.find((r) => r.id === wall!.hit.room)?.ring ?? [];
+      const pts = ring.flatMap((id, i) => [id, ring[(i + 1) % ring.length]!]).map((id) => { const p = next.get(id) ?? plan.vertices[id]!; return new THREE.Vector3(p[0], -p[1], 0); });
+      wall.preview.geometry.setFromPoints(pts);
+      this.invalidate();
+    }, true);
+    canvas.addEventListener('pointerup', (e) => {
+      if (!wall) return;
+      e.stopImmediatePropagation(); track(e);
+      const next = moves(), moved = Math.hypot(this.hover[0] - wall.from[0], this.hover[1] - wall.from[1]) > 3 / this.view.scale;
+      this.scene.remove(wall.preview); wall.preview.geometry.dispose(); wall = null;
+      if (moved) runEdit(this.store, (p) => applyDrag(p, next));
+      this.invalidate();
+    }, true);
     const el = this.renderer.domElement;
     let drag: { x: number; y: number; moved: number; pan: boolean } | null = null;
     const local = (e: PointerEvent | WheelEvent): [number, number] => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -470,10 +538,21 @@ export class PlanView {
         runEdit(this.store, (p) => moveRooms(p, this.store.state.selection.filter((id) => this.entries.some((e) => e.room.id === id)), arrow[0] * step, arrow[1] * step));
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && !this.tool) { e.preventDefault(); selectAllRooms(this.store); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.key === 'm' || e.key === 'M') && !this.tool && selectedRooms(this.store).length) { e.preventDefault(); void moveSelected(this.store); return; }
       if (this.tool?.key(e)) { e.preventDefault(); this.redrawOverlay(); return; }
       if (e.code === 'Space') { this.spaceDown = true; el.classList.add('is-panning'); e.preventDefault(); }
       else if (e.key === 'f' || e.key === 'F') this.fit();
+      else if (e.code === 'KeyI' && !this.tool) {
+        const hit = hitWall(this.store.state.plan, this.store.state.levelId, this.hover, 10 / this.view.scale);
+        if (hit) this.store.edit((p) => { insertCorner(p, this.store.state.levelId, hit); });
+      }
+      else if (e.code === 'KeyX' && !this.tool) {
+        let result = 'none';
+        this.store.edit((p) => { result = removeCorner(p, this.store.state.levelId, this.hover, 15 / this.view.scale); });
+        if (result === 'refused') toast(document.documentElement.lang === 'ar' ? 'لا يمكن حذف هذا الركن' : 'This corner cannot be removed', 'warn');
+      }
       else if (e.key === 'v' || e.key === 'V') this.store.set({ tool: 'select' });
       else if (e.key === 'r' || e.key === 'R') this.store.set({ tool: 'room' });
       else if (e.key === 'p' || e.key === 'P') this.store.set({ tool: 'draw' });
@@ -483,9 +562,7 @@ export class PlanView {
       else if (e.key === 'w' || e.key === 'W') this.store.set({ tool: 'window' });
       else if (e.key === 'Escape') { if (this.tool) this.store.set({ tool: 'select' }); else this.store.set({ selection: [] }); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !this.tool && this.store.state.selection.length) {
-        const ids = [...this.store.state.selection];
-        this.store.edit((p) => { for (const id of ids) { if (id.startsWith('o')) removeOpening(p, id); else removeRoom(p, id); } });
-        toast(t('builder.toast.roomDeleted'));
+        deleteSelected(this.store);
       }
       else if (e.key === '+' || e.key === '=') this.zoomBy(1.25);
       else if (e.key === '-') this.zoomBy(0.8);
