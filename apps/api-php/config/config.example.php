@@ -40,5 +40,14 @@ return [
     // Optional: the heavy-jobs server on Railway (GLB/FBX export, bake). The web app only offers those buttons when it is set.
     'heavy_url' => null,
 
+    // DWG -> DXF for the Import button. The API forwards the file to the converter server (workers/dwg-convert, runs ODA File Converter);
+    // the key never reaches the browser. Leave url null to switch the feature off.
+    'cad' => [
+        'url'     => null,             // e.g. 'https://cad-analyzer-production-b3ad.up.railway.app'
+        'key'     => null,             // the same value as CONVERT_API_KEY on Railway
+        'max_mb'  => 30,
+        'timeout' => 120,              // seconds
+    ],
+
     'debug' => false,                  // true only on your own PC: puts the error text in the response
 ];

@@ -32,6 +32,23 @@ export class ApiClient {
     return { status: res.status, data: data as T, etag: res.headers.get('ETag') };
   }
 
+  /** Sends a file as the raw body and returns the answer as text (the DXF of /convert/dwg). */
+  async uploadText(path: string, file: Blob): Promise<string> {
+    let res: Response;
+    try {
+      res = await this.fetcher(`${this.baseUrl.replace(/\/$/, '')}${path}`, {
+        method: 'POST', credentials: 'same-origin', body: file,
+        headers: { 'Content-Type': 'application/octet-stream', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) },
+      });
+    } catch { throw new ApiError(0, 'network', 'The server cannot be reached.'); }
+    const text = await res.text();
+    if (!res.ok) {
+      let b: Record<string, unknown> = {}; try { b = JSON.parse(text); } catch { /* not json */ }
+      throw new ApiError(res.status, typeof b.code === 'string' ? b.code : 'error', typeof b.message === 'string' ? b.message : `HTTP ${res.status}`, b);
+    }
+    return text;
+  }
+
   get<T>(path: string, headers?: Record<string, string>) { return this.request<T>('GET', path, undefined, headers); }
   post<T>(path: string, body?: unknown) { return this.request<T>('POST', path, body ?? {}); }
   put<T>(path: string, body: unknown) { return this.request<T>('PUT', path, body); }

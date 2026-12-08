@@ -94,9 +94,16 @@ export function toUnderlay(segs: number[], unit: number): { data: Float32Array; 
   return { data, w: (c - a) * unit, d: (d - b) * unit };
 }
 
-/** Reads a .dxf, or sends a .dwg to the local dev server which runs ODA File Converter. */
-export async function readCad(file: File): Promise<string> {
+/**
+ * Reads a .dxf, or turns a .dwg into one: on `npm run dev` the local dev server runs ODA File Converter;
+ * on the live site `convert` sends it to the API (/convert/dwg), which needs a signed-in user.
+ */
+export async function readCad(file: File, convert?: (f: File) => Promise<string>): Promise<string> {
   if (!/\.dwg$/i.test(file.name)) return file.text();
+  if (!import.meta.env.DEV) {
+    if (!convert) throw new Error(document.documentElement.lang === 'ar' ? 'سجّل الدخول عشان تحوّل ملفات DWG (أو ارفع DXF)' : 'Sign in to convert DWG files (or upload a DXF)');
+    return convert(file);
+  }
   const r = await fetch('/__dwg', { method: 'POST', headers: { 'x-hf': '1' }, body: file });
   if (!r.ok) throw new Error((await r.text()).slice(0, 200) || `HTTP ${r.status}`);
   return r.text();

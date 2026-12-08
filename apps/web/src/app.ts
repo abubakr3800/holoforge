@@ -142,7 +142,7 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
       importCad: async (file) => {
         const ar = document.documentElement.lang === 'ar';
         try {
-          const { segs, layers, arcs, arcSegs, unit } = parseDxf(await readCad(file));
+          const { segs, layers, arcs, arcSegs, unit } = parseDxf(await readCad(file, loadSession() ? (f) => clientFor(loadSession()!).uploadText('/convert/dwg', f) : undefined));
           if (!segs.length) throw new Error(ar ? 'مفيش خطوط في الرسمة دي' : 'No lines found in this drawing');
           const [x0, y0, x1, y1] = bounds(segs);
           const choice = await cadImportDialog(file.name, x1 - x0, y1 - y0, unit);

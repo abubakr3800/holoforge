@@ -50,6 +50,7 @@ final class App
             // One private workspace per person. (Sharing between people is a later step; the shape is ready for it.)
             $this->out(200, ['data' => [['id' => $this->auth->workspaceId($uid), 'name' => 'My projects', 'slug' => 'me', 'role' => 'owner']]]);
         }
+        if ($m === 'POST' && $p === '/convert/dwg') { $this->convertDwg(); }
         if (preg_match('#^/workspaces/([A-Za-z0-9]{1,40})/builder-projects$#', $p, $r)) {
             if (!hash_equals($this->auth->workspaceId($uid), $r[1])) { throw new ApiError('not_found', 404, 'Not found.'); }
             if ($m === 'GET') { $this->out(200, $this->store->list($uid, (int) ($this->req->query['limit'] ?? 24), isset($this->req->query['cursor']) && is_string($this->req->query['cursor']) ? $this->req->query['cursor'] : null)); }
@@ -66,9 +67,47 @@ final class App
     {
         $this->out(200, [
             'api' => 'holoforge-native-php', 'version' => '1.0.0', 'auth' => ['session', 'token'],
-            'features' => ['builderProjects' => true, 'history' => true, 'exports' => false, 'bake' => false],
+            'features' => ['builderProjects' => true, 'history' => true, 'exports' => false, 'bake' => false, 'dwg' => $this->cadConfigured()],
             'heavyUrl' => is_string($this->cfg['heavy_url'] ?? null) ? $this->cfg['heavy_url'] : null,
         ]);
+    }
+
+    /** @return array{url:string,key:string,max:int,timeout:int}|null */
+    private function cad(): ?array
+    {
+        $c = $this->cfg['cad'] ?? null;
+        if (!is_array($c) || !is_string($c['url'] ?? null) || !is_string($c['key'] ?? null) || strlen($c['key']) < 16) { return null; }
+        $url = rtrim($c['url'], '/');
+        if (!preg_match('#^https?://[^\s/]+#i', $url)) { return null; }
+        return ['url' => $url, 'key' => $c['key'], 'max' => (int) (max(1, min(100, (float) ($c['max_mb'] ?? 30))) * 1048576), 'timeout' => max(10, min(300, (int) ($c['timeout'] ?? 120)))];
+    }
+
+    private function cadConfigured(): bool { return $this->cad() !== null; }
+
+    /** POST /convert/dwg: a signed-in person sends a .dwg, gets the DXF text back. The converter's key stays on this server. */
+    private function convertDwg(): never
+    {
+        $cad = $this->cad();
+        if ($cad === null || !function_exists('curl_init')) { throw new ApiError('not_available', 501, 'DWG conversion is not set up on this server. Upload a DXF instead.'); }
+        if (stripos((string) ($_SERVER['CONTENT_TYPE'] ?? ''), 'application/octet-stream') !== 0) { throw new ApiError('unsupported_media_type', 415, 'Send the file with Content-Type: application/octet-stream.'); }
+        $dwg = $this->req->raw($cad['max']);
+        if (strncmp($dwg, 'AC1', 3) !== 0) { throw new ApiError('bad_request', 400, 'This is not a DWG file.'); }
+        $ch = curl_init($cad['url'] . '/api/convert/dwg-to-dxf');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true, CURLOPT_POSTFIELDS => $dwg, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $cad['timeout'], CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $cad['key'], 'Content-Type: application/octet-stream', 'Accept: text/plain'],
+        ]);
+        $body = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        if (!is_string($body) || $status === 0) { throw new ApiError('converter_unreachable', 502, 'The DWG converter cannot be reached. Try again, or upload a DXF.'); }
+        if ($status !== 200) {
+            // The converter's own wording is safe to show for the cases it explains; its auth or setup problems are ours to fix, not the user's.
+            $msg = in_array($status, [400, 413, 500, 504], true) ? (json_decode($body, true)['message'] ?? null) : null;
+            throw new ApiError('conversion_failed', $status === 413 ? 413 : ($status === 400 ? 422 : 502), is_string($msg) && $msg !== '' ? $msg : 'The DWG could not be converted. Try again, or upload a DXF.');
+        }
+        Response::send(200, $body, ['Content-Type' => 'text/plain; charset=utf-8'], $this->req->https);
     }
 
     private function login(): never

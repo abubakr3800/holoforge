@@ -33,6 +33,14 @@ async function viaCadAnalyzer(base: string, dwg: Buffer): Promise<string> {
   return drawDataToDxf(data);
 }
 
+/** The real converter (workers/dwg-convert): ODA runs on the server and the answer is the full DXF, so arcs, closed polylines and mirrored blocks are exact. Null when that server is older and has no such route. */
+async function viaConvertEndpoint(base: string, key: string, dwg: Buffer): Promise<string | null> {
+  const r = await fetch(`${base}/api/convert/dwg-to-dxf`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(dwg), signal: AbortSignal.timeout(300_000) });
+  if (r.status === 404 || r.status === 405) return null;
+  if (!r.ok) { let m = ''; try { m = ((await r.json()) as any).message; } catch { /* not json */ } throw new Error(m || `the converter answered HTTP ${r.status}`); }
+  return r.text();
+}
+
 export const dwgPlugin = () => ({
   name: 'hf-dwg',
   configureServer(server: any) {
@@ -50,7 +58,11 @@ export const dwgPlugin = () => ({
         for await (const c of req) { size += c.length; if (size > 50e6) return fail(413, 'DWG larger than 50 MB'); parts.push(c); }
         const body = Buffer.concat(parts);
         if (body.subarray(0, 4).toString() !== 'AC10') return fail(400, 'not a DWG file');
-        if (remote) return res.end(await viaCadAnalyzer(remote, body));
+        if (remote) {
+          const key = env.CAD_API_KEY?.trim();
+          const dxf = key ? await viaConvertEndpoint(remote, key, body) : null;
+          return res.end(dxf ?? await viaCadAnalyzer(remote, body));
+        }
         dir = await mkdtemp(join(tmpdir(), 'hf-dwg-'));
         const src = join(dir, 'in'), out = join(dir, 'out');
         await mkdir(src); await mkdir(out);

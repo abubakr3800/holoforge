@@ -51,6 +51,15 @@ final class Request
 
     public function isUnsafe(): bool { return !in_array($this->method, ['GET', 'HEAD', 'OPTIONS'], true); }
 
+    /** The body as it came (a file upload). Refused with 413 above `$max` bytes. */
+    public function raw(int $max): string
+    {
+        if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $max) { throw new ApiError('too_large', 413, 'The file is too large.'); }
+        $raw = (string) file_get_contents('php://input', false, null, 0, $max + 1);
+        if (strlen($raw) > $max) { throw new ApiError('too_large', 413, 'The file is too large.'); }
+        return $raw;
+    }
+
     private ?object $body = null;
 
     /** The JSON body as an object (an empty one when there is none). Anything else is refused. */
