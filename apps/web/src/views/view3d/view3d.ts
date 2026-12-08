@@ -8,6 +8,7 @@ import { bbox, findLevel, propFootprint, roomRing, type Vec2 } from '@holoforge/
 import type { Store } from '../../state/store';
 import { t } from '../../i18n';
 import { h } from '../../ui/dom';
+import { buildFixtures } from './fixtureScene';
 import { buildLevelGroup, disposeObject } from './sceneBuilder';
 
 const css = (name: string) => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
@@ -97,6 +98,7 @@ export class View3D {
       this.building = buildLevelGroup(plan, level, { floor: css('--view3d-floor'), wall: css('--view3d-wall'), ceiling: css('--view3d-ceiling'), slab: css('--view3d-slab'), door: css('--view3d-door'), frame: css('--view3d-frame'), glass: css('--view3d-glass') }, [], () => this.rebuild());
       const ceiling = this.building.getObjectByName('ceiling');
       if (ceiling) ceiling.visible = this.ceilings;
+      this.building.add(buildFixtures(plan, level, this.store.state.selection, this.camera.position));
       this.scene.add(this.building);
     }
     disposeObject(this.selection); this.selection.clear();

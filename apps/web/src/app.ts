@@ -102,8 +102,8 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
     const empty = emptyState(() => { store.edit(buildDemo); planView?.fit(); });
     const topBar = topbar(store, {
       fit: () => (planView ?? view3d)?.fit(),
-      exportGlb: async () => {
-        try { const blob = await exportGlb(store.state.plan, store.state.name); download(`${fileBase()}.glb`, blob); }
+      exportGlb: async (lightMode) => {
+        try { const blob = await exportGlb(store.state.plan, store.state.name, { lightMode }); download(`${fileBase()}${lightMode === 'physical' ? '-physical' : ''}.glb`, blob); }
         catch { toast(t('builder.export.glbFailed'), 'error'); }
       },
       exportJson: () => download(`${fileBase()}.holoforge-env.json`, new Blob([JSON.stringify(store.state.plan, null, 2)], { type: 'application/json' })),

@@ -1,5 +1,5 @@
 /** Whole-selection actions for the plan: select every room, move them together, delete them. */
-import { bbox, findLevel, moveRooms, removeOpening, removeRoom, roomRing } from '@holoforge/plan-kernel';
+import { parseFixtureId, removeFixtures, bbox, findLevel, moveRooms, removeOpening, removeRoom, roomRing } from '@holoforge/plan-kernel';
 import type { Store } from '../state/store';
 import { runEdit } from './actions';
 import { moveDialog } from './moveDialog';
@@ -41,6 +41,7 @@ export async function moveSelected(store: Store, onDone?: () => void): Promise<v
 export function deleteSelected(store: Store): void {
   const ids = [...store.state.selection];
   if (!ids.length) return;
-  store.edit((p) => { for (const id of ids) { if (id.startsWith('o')) removeOpening(p, id); else removeRoom(p, id); } });
+  store.edit((p) => { for (const id of ids) { const lamp = parseFixtureId(id);
+    if (lamp !== null) removeFixtures(p, [lamp]); else if (id.startsWith('o')) removeOpening(p, id); else removeRoom(p, id); } });
   toast(ar() ? `اتمسح ${ids.length}` : `Deleted ${ids.length}`);
 }

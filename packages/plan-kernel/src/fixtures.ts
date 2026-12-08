@@ -244,7 +244,8 @@ export function typeOptics(plan: Plan, type: FixtureType): { cd: number; halfAng
   if (ies && !type.omni) {
     const scale = type.lumens > 0 && ies.lumens > 0 ? type.lumens / ies.lumens : 1;
     const { angle, penumbra } = spotShape(ies);
-    return { cd: ies.maxCd * scale, halfAngle: angle, penumbra };
+    // a soft distribution (beam much narrower than field) fades from the axis, not from a flat-topped core
+    return { cd: ies.maxCd * scale, halfAngle: angle, penumbra: ies.beam / ies.field < 0.7 ? 1 : penumbra };
   }
   if (type.omni) return { cd: type.lumens / (4 * Math.PI), halfAngle: 90, penumbra: 1 };
   const half = Math.min(89, type.beam / 2 * 1.15); // field angle is a little wider than the beam angle

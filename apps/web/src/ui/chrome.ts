@@ -9,7 +9,7 @@ const LOGO_RATIO = 0.445; // SC brand: logo width : height = 1 : 0.445 (never st
 const LOGO_W = 76;
 
 export interface TopbarActions {
-  fit(): void; exportJson(): void; exportGlb(): void; importJson(file: File): void; importGlb(file: File, reference: boolean): void; importBuilding(file: File): void; importCad(file: File): void; back(): void; save(): void;
+  fit(): void; exportJson(): void; exportGlb(lightMode: 'preview' | 'physical'): void; importJson(file: File): void; importGlb(file: File, reference: boolean): void; importBuilding(file: File): void; importCad(file: File): void; back(): void; save(): void;
 }
 
 export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement; sync: () => void; setSave: (s: SaveState) => void } {
@@ -47,7 +47,8 @@ export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement;
     h('button', { class: 'menu__item', onclick: () => { glbBuildingInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importBuilding')),
     h('button', { class: 'menu__item', onclick: () => { glbModelInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importGlb')),
     h('button', { class: 'menu__item', onclick: () => { glbShellInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importGlbShell')),
-    h('button', { class: 'menu__item', onclick: () => { actions.exportGlb(); toggle(false); } }, icon('download'), t('builder.export.glb')),
+    h('button', { class: 'menu__item', onclick: () => { actions.exportGlb('preview'); toggle(false); }, title: document.documentElement.lang === 'ar' ? 'الإضاءة بنفس شدة الأداة، مناسب للمعاينة في أي viewer' : 'Light intensity as in this tool; right for previewing in any viewer' }, icon('download'), t('builder.export.glb'), document.documentElement.lang === 'ar' ? ' (معاينة)' : ' (preview)'),
+    h('button', { class: 'menu__item', onclick: () => { actions.exportGlb('physical'); toggle(false); }, title: document.documentElement.lang === 'ar' ? 'شدة الإضاءة الحقيقية بالـ candela، للـ Unity وBlender' : 'Real candela; for Unity and Blender' }, icon('download'), t('builder.export.glb'), document.documentElement.lang === 'ar' ? ' (فيزيائي)' : ' (physical)'),
     ...(['fbx', 'unity'] as const).map((k) => h('button', { class: 'menu__item', disabled: true, title: soon }, icon('download'), t(`builder.export.${k}`))));
   const exportBtn = h('button', { class: 'btn', 'aria-haspopup': 'menu', onclick: () => toggle(menu.hidden) }, icon('download'), t('builder.top.export'));
   function toggle(open: boolean) { menu.hidden = !open; }
@@ -84,7 +85,7 @@ const TOOLS: { id: string; key: string; shortcut: string; icon: string }[] = [
   { id: 'fixture', key: 'fixture', shortcut: 'F', icon: 'fixture' },
 ];
 
-const LIVE_TOOLS = new Set(['select', 'room', 'draw', 'attach', 'cut', 'door', 'window']);
+const LIVE_TOOLS = new Set(['select', 'room', 'draw', 'attach', 'cut', 'door', 'window', 'fixture']);
 
 export function toolbar(store: Store): { el: HTMLElement; sync: () => void } {
   const buttons = TOOLS.map((tool) => {

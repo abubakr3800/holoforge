@@ -25,6 +25,8 @@ import { snapPoint, type Snapped } from '../../tools/snap';
 import { emptyOverlay, type Tool } from '../../tools/types';
 import { toast } from '../../ui/toast';
 import { edgeFrame, moveRooms, openingDepths, type Opening } from '@holoforge/plan-kernel';
+import { createFixtureTool } from '../../tools/fixtureTool';
+import { F as FX, fixtureAim, fixtureSelectionId, findRow, parseFixtureId, moveFixtures } from '@holoforge/plan-kernel';
 import { createOpeningTool } from '../../tools/openingTool';
 import { createAttachTool } from '../../tools/attachRoom';
 import { createDivideTool } from '../../tools/divideRoom';
@@ -255,6 +257,14 @@ export class PlanView {
       this.content.add(this.outline(oe.quad, on ? red : line, 0.32));
       for (const l of oe.lines) this.content.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(l.map(([x, z]) => pt(x, z, 0.35))), new THREE.LineBasicMaterial({ color: on ? red : line })));
     }
+    const li = plan.levels.findIndex((l) => l.id === levelId);
+    for (const r of plan.fixtures?.rows ?? []) {
+      if (r[FX.lvl] !== li) continue;
+      const x = r[FX.x], z = r[FX.z], color = selection.includes(fixtureSelectionId(r[FX.id])) ? red : line, [ax, , az] = fixtureAim(r);
+      const ring = Array.from({ length: 16 }, (_, i) => [x + 0.12 * Math.cos((i * Math.PI) / 8), z + 0.12 * Math.sin((i * Math.PI) / 8)] as [number, number]);
+      this.content.add(this.outline(ring, color, 0.4));
+      this.content.add(this.outline([[x, z], [x + ax * 0.35, z + az * 0.35]], color, 0.4));
+    }
     this.rebuildLabels();
   }
 
@@ -300,6 +310,7 @@ export class PlanView {
       cut: () => createDivideTool(this.store, this.redrawOverlay),
       door: () => createOpeningTool(this.store, this.redrawOverlay, () => this.view.scale, 'door'),
       window: () => createOpeningTool(this.store, this.redrawOverlay, () => this.view.scale, 'window'),
+      fixture: () => createFixtureTool(this.store, this.redrawOverlay),
     };
     this.tool = make[id]?.() ?? null;
     this.renderer.domElement.classList.toggle('is-tool', this.tool !== null);
@@ -362,6 +373,14 @@ export class PlanView {
     const [wx, wz] = screenToWorld(this.view, screen[0], screen[1]);
     const id = this.pick(wx, wz);
     if (id === undefined) return;
+    if (id.startsWith('fx:')) {
+      const cur = this.store.state.selection;
+      if (!cur.includes(id)) { if (shift) return; this.store.set({ selection: [id] }); }
+      const lamp = findRow(this.store.state.plan, parseFixtureId(id)!)!;
+      const lamps = this.store.state.selection.filter((s) => s.startsWith('fx:'));
+      this.grab = { ids: [id, ...lamps.filter((s) => s !== id)], start: [wx, wz], base: [lamp[FX.x], lamp[FX.z]], delta: [0, 0] };
+      return;
+    }
     if (this.openingEntries.some((e) => e.o.id === id)) { if (!shift) this.store.set({ selection: [id] }); return; }
     const sel = this.store.state.selection;
     if (!sel.includes(id) && !shift) this.store.set({ selection: [id] });
@@ -378,6 +397,10 @@ export class PlanView {
     const snapped = snapPoint([g.base[0] + world[0] - g.start[0], g.base[1] + world[1] - g.start[1]], { vertices: others, scale: this.view.scale, step: gridSteps(this.view.scale).minor, enabled: this.store.state.snap });
     g.delta = [snapped.x - g.base[0], snapped.z - g.base[1]];
     this.ghostRings = this.entries.filter((e) => g.ids.includes(e.room.id)).map((e) => e.ring.map(([x, z]) => [x + g.delta[0], z + g.delta[1]] as Vec2));
+    for (const s of g.ids) {
+      const n = parseFixtureId(s), r = n === null ? undefined : findRow(this.store.state.plan, n);
+      if (r) this.ghostRings.push(Array.from({ length: 16 }, (_, i) => [r[FX.x] + g.delta[0] + 0.12 * Math.cos((i * Math.PI) / 8), r[FX.z] + g.delta[1] + 0.12 * Math.sin((i * Math.PI) / 8)] as Vec2));
+    }
     this.hooks.onCursor(snapped.x, snapped.z);
     this.redrawOverlay();
   }
@@ -385,7 +408,7 @@ export class PlanView {
   private commitGrab(): void {
     const g = this.grab!;
     this.grab = null; this.ghostRings = [];
-    if (g.delta[0] !== 0 || g.delta[1] !== 0) runEdit(this.store, (p) => moveRooms(p, g.ids, g.delta[0], g.delta[1]));
+    if (g.delta[0] !== 0 || g.delta[1] !== 0) runEdit(this.store, (p) => g.ids[0].startsWith('fx:') ? moveFixtures(p, g.ids.map((s) => parseFixtureId(s)!), g.delta[0], g.delta[1]) : moveRooms(p, g.ids, g.delta[0], g.delta[1]));
     this.redrawOverlay();
   }
 
@@ -441,6 +464,9 @@ export class PlanView {
   /** Room under a world point: the last one drawn wins, matching what is on top on screen. */
   private pick(x: number, z: number): Id | undefined {
     const pad = 6 / this.view.scale; // openings are thin, so give them a few pixels of slack
+    const li = this.store.state.plan.levels.findIndex((l) => l.id === this.store.state.levelId);
+    const lamp = this.store.state.plan.fixtures?.rows.find((r) => r[FX.lvl] === li && Math.hypot(r[FX.x] - x, r[FX.z] - z) <= Math.max(0.12, pad));
+    if (lamp) return fixtureSelectionId(lamp[FX.id]);
     for (const oe of this.openingEntries) {
       const xs = oe.quad.map((p) => p[0]), zs = oe.quad.map((p) => p[1]);
       if (x >= Math.min(...xs) - pad && x <= Math.max(...xs) + pad && z >= Math.min(...zs) - pad && z <= Math.max(...zs) + pad) return oe.o.id;
@@ -543,7 +569,7 @@ export class PlanView {
       if ((e.key === 'm' || e.key === 'M') && !this.tool && selectedRooms(this.store).length) { e.preventDefault(); void moveSelected(this.store); return; }
       if (this.tool?.key(e)) { e.preventDefault(); this.redrawOverlay(); return; }
       if (e.code === 'Space') { this.spaceDown = true; el.classList.add('is-panning'); e.preventDefault(); }
-      else if (e.key === 'f' || e.key === 'F') this.fit();
+      else if (e.key === 'f' || e.key === 'F') { if (e.shiftKey) this.fit(); else this.store.set({ tool: 'fixture' }); }
       else if (e.code === 'KeyI' && !this.tool) {
         const hit = hitWall(this.store.state.plan, this.store.state.levelId, this.hover, 10 / this.view.scale);
         if (hit) this.store.edit((p) => { insertCorner(p, this.store.state.levelId, hit); });

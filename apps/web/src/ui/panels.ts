@@ -1,4 +1,6 @@
 /** Left drawer (levels, rooms, library), right inspector, and the empty-state card. */
+import { parseFixtureId } from '@holoforge/plan-kernel';
+import { fixtureInspector } from '../tools/fixtureTool';
 import { PRESETS, addProp, playerConfig, removeProp, updateProp, type Prop, type PropPatch, setExteriorFinish, setFinish, type MaterialPatch, type Surface, type SurfaceMaterial, bbox, detachRoom, removeOpening, updateOpening, type Opening, findLevel, moveVertex, rectOf, removeRoom, roomRing, setAttach, setRoomSize, setWallThickness, signedArea, type Level, type Room } from '@holoforge/plan-kernel';
 import type { Store } from '../state/store';
 import { getLang, pickName, t } from '../i18n';
@@ -21,7 +23,9 @@ export function renderInspector(host: HTMLElement, store: Store): void {
   if (!level) return;
   const room = selection.length === 1 ? level.rooms.find((r) => r.id === selection[0]) : undefined;
   const opening = selection.length === 1 ? level.openings.find((o) => o.id === selection[0]) : undefined;
-  if (opening) host.append(openingGroup(store, level, opening));
+  const lamp = selection.length === 1 ? parseFixtureId(selection[0]) : null;
+  if (lamp !== null) host.append(fixtureInspector(store, lamp));
+  else if (opening) host.append(openingGroup(store, level, opening));
   else if (room) host.append(roomGroup(store, level, room));
   else if (selection.length > 1) host.append(multiGroup(store));
   else host.append(

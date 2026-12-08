@@ -11,7 +11,7 @@ import type { Unit } from '../units';
 enablePatches();
 
 export type Theme = 'dark' | 'light';
-export type ToolId = 'select' | 'room' | 'draw' | 'attach' | 'cut' | 'door' | 'window';
+export type ToolId = 'select' | 'room' | 'draw' | 'attach' | 'cut' | 'door' | 'window' | 'fixture';
 export type Mode = 'plan' | 'view3d' | 'walk';
 const HISTORY_LIMIT = 200;
 
