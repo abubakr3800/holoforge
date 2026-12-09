@@ -10,7 +10,7 @@
 
 ---
 
-## 0. How to read this report
+## How to read this report
 
 This report is about **libraries**, not folders. For every library it answers four questions:
 
