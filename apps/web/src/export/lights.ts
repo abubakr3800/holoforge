@@ -4,7 +4,7 @@
  *
  *   fixture_<id>            position + rotation of the fixture; extras.holoforge = what it is (type, lumens, watts, CCT, beam, mount, group...)
  *     light_<id>            the light itself (spot, or point for omni bulbs), pointing along -Z as glTF requires
- *     body                  a small emissive shape (the lamp body) behind the light; one shared mesh per type
+ *     body                  a small black shape (the lamp body) behind the light; one shared mesh per type
  *
  * Intensity is in candela, the unit glTF uses for spot and point lights (times `opts.scale`: 1 = physical, PREVIEW_LIGHT_SCALE = what a viewer without exposure can show).
  * `extras.holoforge.ratedCandela` is always the physical value, whatever the scale. A fixture that is switched off (or its group, or dimmed to 0)
@@ -14,7 +14,13 @@
  * (`plan.lighting.fixtures`: position, target, intensity, angle, penumbra, colour), when a project has one.
  */
 import * as THREE from 'three';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { modelQuat } from './orient';
+import { modelRoot } from '../views/view3d/propsScene';
 import { F, MOUNT, effective, fixtureAim, fixtureY, typeOptics, type FixtureType, type Plan } from '@holoforge/plan-kernel';
+
+/** Default colour of every fixture body: black. The 3D viewer and the export use the same. */
+export const FIXTURE_BODY_COLOR = 0x111111;
 
 /** The in-app 3D viewer has no camera exposure, so it shows plan fixtures at candela x this factor (100 lux adds about 1 unit). The "preview" GLB uses it too. */
 export const PREVIEW_LIGHT_SCALE = 0.01;
@@ -56,7 +62,16 @@ export function buildExportLights(plan: Plan, opts: { scale?: number } = {}): Li
   const geometries = new Map<number, THREE.BufferGeometry>(), materials = new Map<string, THREE.MeshStandardMaterial>();
   let count = 0;
 
-  const body = (type: FixtureType, index: number, rgb: [number, number, number], on: boolean): THREE.Mesh => {
+  const body = (type: FixtureType, index: number, row: readonly number[], node: THREE.Quaternion): THREE.Object3D => {
+    const asset = plan.models?.[type.model ?? ''], root = asset && modelRoot(asset);
+    if (asset && root) { // inside the fixture node -Z is the aim, so the model's "down" is turned onto it
+      const outer = new THREE.Group(), inner = clone(root);
+      outer.name = 'body';
+      outer.quaternion.copy(node).invert().multiply(modelQuat(type, row));
+      inner.position.y -= asset.size[1] / 2;
+      outer.add(inner);
+      return outer;
+    }
     let geo = geometries.get(index);
     if (!geo) {
       const [sx, sy, sz] = type.size;
@@ -64,12 +79,10 @@ export function buildExportLights(plan: Plan, opts: { scale?: number } = {}): Li
       geo.name = `body_${type.id}`;
       geometries.set(index, geo);
     }
-    const key = `${index}:${rgb.map((v) => v.toFixed(3)).join(',')}:${on ? 1 : 0}`;
-    let mat = materials.get(key);
+    let mat = materials.get('body');
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: 0xe6e6e6, roughness: 0.6, metalness: 0.1, name: `lamp_${type.id}${on ? '' : '_off'}` });
-      if (on) mat.emissive = new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
-      materials.set(key, mat);
+      mat = new THREE.MeshStandardMaterial({ color: FIXTURE_BODY_COLOR, roughness: 0.45, metalness: 0.2, name: 'fixture_body' }); // black, no glow: the light itself is the glTF light
+      materials.set('body', mat);
     }
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'body';
@@ -93,7 +106,7 @@ export function buildExportLights(plan: Plan, opts: { scale?: number } = {}): Li
     node.quaternion.setFromUnitVectors(FRONT, new THREE.Vector3(...fixtureAim(row)).normalize());
     const light = makeLight(rgb, on ? o.cd * e.dim * scale : 0, type.omni, o.halfAngle * (Math.PI / 180), o.penumbra);
     light.name = `light_${row[F.id]}`;
-    node.add(light, body(type, row[F.t], rgb, on));
+    node.add(light, body(type, row[F.t], row, node.quaternion));
     node.userData = { holoforge: {
       kind: 'fixture', source: 'plan', id: row[F.id], type: type.id, typeName: type.name.en, lumens: type.lumens, watts: type.watts, cct: type.cct, beamDeg: type.beam, omni: type.omni,
       mount: MOUNT_NAME[row[F.mount] as 0 | 1 | 2 | 3], level: plan.levels[row[F.lvl]]?.id ?? String(row[F.lvl]), dim: row[F.dim], on, group: row[F.grp] || null,

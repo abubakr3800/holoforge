@@ -41,6 +41,7 @@ function checkAsset(a: Pick<ModelAsset, 'name' | 'data' | 'bytes' | 'size'>): st
 function collect(plan: Plan): void {
   if (!plan.models) return;
   const used = new Set(plan.levels.flatMap((l) => l.props.map((p) => p.asset)));
+  for (const t of plan.fixtures?.types ?? []) if (t.model) used.add(t.model);
   for (const id of Object.keys(plan.models)) if (!used.has(id)) delete plan.models[id];
   if (Object.keys(plan.models).length === 0) delete plan.models;
 }
@@ -112,4 +113,46 @@ export function propFootprint(plan: Plan, prop: Prop): Vec2[] | null {
   const hx = (model.size[0] * prop.scale) / 2, hz = (model.size[2] * prop.scale) / 2;
   const c = Math.cos(prop.rotationY), s = Math.sin(prop.rotationY);
   return ([[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]] as const).map(([x, z]): Vec2 => [prop.position[0] + x * c + z * s, prop.position[2] - x * s + z * c]);
+}
+
+/** Gives a fixture type its own 3D body (stored once in `plan.models`), or removes it with `null`. Returns an error text or null. */
+export function setFixtureModel(plan: Plan, type: number, asset: Omit<ModelAsset, 'id'> | null): string | null {
+  const t = plan.fixtures?.types[type];
+  if (!t) return 'No such fixture type.';
+  if (!asset) delete t.model;
+  else {
+    const bad = checkAsset(asset);
+    if (bad) return bad;
+    let id = Object.values(plan.models ?? {}).find((m) => m.data === asset.data)?.id;
+    if (!id) {
+      id = nextId('g', Object.keys(plan.models ?? {}));
+      (plan.models ??= {})[id] = { id, name: asset.name, data: asset.data, bytes: asset.bytes, size: [...asset.size] };
+    }
+    t.model = id;
+  }
+  collect(plan);
+  return null;
+}
+
+/** Points a fixture type at a model already in the plan (shared with props and other types), or removes its body with null. */
+export function useFixtureModel(plan: Plan, type: number, modelId: Id | null): string | null {
+  const t = plan.fixtures?.types[type];
+  if (!t) return 'No such fixture type.';
+  if (modelId === null) delete t.model;
+  else if (!plan.models?.[modelId]) return 'That model is not in the project.';
+  else t.model = modelId;
+  collect(plan);
+  return null;
+}
+
+export function renameModel(plan: Plan, id: Id, name: string): void {
+  const m = plan.models?.[id];
+  if (m && name.trim()) m.name = name.trim();
+}
+
+/** Removes a model, every copy of it, and its use as a fixture body. */
+export function removeModel(plan: Plan, id: Id): void {
+  for (const level of plan.levels) level.props = level.props.filter((p) => p.asset !== id);
+  for (const t of plan.fixtures?.types ?? []) if (t.model === id) delete t.model;
+  collect(plan);
 }

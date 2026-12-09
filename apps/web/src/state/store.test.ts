@@ -43,3 +43,19 @@ describe('store history', () => {
     expect([s.state.undoCount, s.state.redoCount]).toEqual([0, 0]);
   });
 });
+
+describe('selection after edits', () => {
+  it('keeps a selected fixture while it exists and drops it when it is deleted', async () => {
+    const { addFixture, removeFixtures } = await import('@holoforge/plan-kernel');
+    const store = new Store();
+    let id = 0;
+    store.edit((p) => { id = addFixture(p, { type: 0, level: 0, x: 1, z: 1 }).id!; });
+    store.set({ selection: [`fx:${id}`] });
+    store.edit((p) => { p.wallThickness = 0.3; });
+    expect(store.state.selection).toEqual([`fx:${id}`]);
+    store.undo();
+    expect(store.state.selection).toEqual([`fx:${id}`]);
+    store.edit((p) => { removeFixtures(p, [id]); });
+    expect(store.state.selection).toEqual([]);
+  });
+});

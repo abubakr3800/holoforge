@@ -1,4 +1,5 @@
 /** Top bar, left toolbar and bottom status strip. */
+import { drawerHooks } from './panels';
 import type { Mode, Store, ToolId } from '../state/store';
 import type { SaveState } from '../projects/autosave';
 import { t } from '../i18n';
@@ -9,7 +10,7 @@ const LOGO_RATIO = 0.445; // SC brand: logo width : height = 1 : 0.445 (never st
 const LOGO_W = 76;
 
 export interface TopbarActions {
-  fit(): void; exportJson(): void; exportGlb(lightMode: 'preview' | 'physical'): void; importJson(file: File): void; importGlb(file: File, reference: boolean): void; importBuilding(file: File): void; importCad(file: File): void; back(): void; save(): void;
+  fit(): void; exportJson(): void; exportGlb(lightMode: 'preview' | 'physical'): void; exportFbx(): void; importJson(file: File): void; importGlb(file: File, reference: boolean): void; importBuilding(file: File): void; importCad(file: File): void; back(): void; save(): void;
 }
 
 export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement; sync: () => void; setSave: (s: SaveState) => void } {
@@ -38,6 +39,7 @@ export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement;
   const fileInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e: Event) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) actions.importJson(f); } });
   const glbInput = (reference: boolean) => h('input', { type: 'file', accept: '.glb,model/gltf-binary', hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) actions.importGlb(f, reference); } });
   const glbModelInput = glbInput(false), glbShellInput = glbInput(true);
+  glbModelInput.id = 'hf-glb-model';
   const glbBuildingInput = h('input', { type: 'file', accept: '.glb,model/gltf-binary', hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) actions.importBuilding(f); } });
   const cadInput = h('input', { type: 'file', accept: '.dxf,.dwg', hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) actions.importCad(f); } });
   const menu = h('div', { class: 'menu', hidden: true },
@@ -49,7 +51,8 @@ export function topbar(store: Store, actions: TopbarActions): { el: HTMLElement;
     h('button', { class: 'menu__item', onclick: () => { glbShellInput.click(); toggle(false); } }, icon('upload'), t('builder.top.importGlbShell')),
     h('button', { class: 'menu__item', onclick: () => { actions.exportGlb('preview'); toggle(false); }, title: document.documentElement.lang === 'ar' ? 'الإضاءة بنفس شدة الأداة، مناسب للمعاينة في أي viewer' : 'Light intensity as in this tool; right for previewing in any viewer' }, icon('download'), t('builder.export.glb'), document.documentElement.lang === 'ar' ? ' (معاينة)' : ' (preview)'),
     h('button', { class: 'menu__item', onclick: () => { actions.exportGlb('physical'); toggle(false); }, title: document.documentElement.lang === 'ar' ? 'شدة الإضاءة الحقيقية بالـ candela، للـ Unity وBlender' : 'Real candela; for Unity and Blender' }, icon('download'), t('builder.export.glb'), document.documentElement.lang === 'ar' ? ' (فيزيائي)' : ' (physical)'),
-    ...(['fbx', 'unity'] as const).map((k) => h('button', { class: 'menu__item', disabled: true, title: soon }, icon('download'), t(`builder.export.${k}`))));
+    h('button', { class: 'menu__item', onclick: () => { actions.exportFbx(); toggle(false); }, title: document.documentElement.lang === 'ar' ? 'محتاج Blender على جهازك مع npm run dev' : 'Needs Blender on this PC with npm run dev' }, icon('download'), t('builder.export.fbx')),
+    h('button', { class: 'menu__item', disabled: true, title: soon }, icon('download'), t('builder.export.unity')));
   const exportBtn = h('button', { class: 'btn', 'aria-haspopup': 'menu', onclick: () => toggle(menu.hidden) }, icon('download'), t('builder.top.export'));
   function toggle(open: boolean) { menu.hidden = !open; }
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !(e.target as HTMLElement).closest('.menu-wrap')) toggle(false); });
@@ -85,13 +88,21 @@ const TOOLS: { id: string; key: string; shortcut: string; icon: string }[] = [
   { id: 'fixture', key: 'fixture', shortcut: 'F', icon: 'fixture' },
 ];
 
-const LIVE_TOOLS = new Set(['select', 'room', 'draw', 'attach', 'cut', 'door', 'window', 'fixture']);
+const LIVE_TOOLS = new Set(['select', 'room', 'draw', 'attach', 'cut', 'door', 'window', 'fixture', 'model']);
+
+/** Opens the same GLB picker as the menu (the "Add model" button of the Models tab). */
+export const pickModel = (): void => { document.getElementById('hf-glb-model')?.click(); };
 
 export function toolbar(store: Store): { el: HTMLElement; sync: () => void } {
   const buttons = TOOLS.map((tool) => {
     const live = LIVE_TOOLS.has(tool.id);
     const label = `${t(`builder.tools.${tool.key}`)} (${tool.shortcut})`;
-    const btn = h('button', { class: 'icon-btn tool', 'aria-label': label, disabled: !live, title: live ? label : `${label} — ${t('builder.tools.soon')}`, onclick: () => live && store.set({ tool: tool.id as ToolId }) }, icon(tool.icon));
+    const btn = h('button', { class: 'icon-btn tool', 'aria-label': label, disabled: !live, title: live ? label : `${label} — ${t('builder.tools.soon')}`, onclick: () => {
+      if (!live) return;
+      if (tool.id !== 'model') { store.set({ tool: tool.id as ToolId }); return; }
+      store.set({ tool: 'select' }); // so the new model can be dragged straight away
+      drawerHooks.openModels();
+    } }, icon(tool.icon));
     return { id: tool.id, btn };
   });
   const sync = () => buttons.forEach(({ id, btn }) => {

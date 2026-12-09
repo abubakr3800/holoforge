@@ -15,7 +15,7 @@
  * HOW TO TEST: test/fixtures.test.ts.
  */
 import type { Id, LName, Plan } from './model';
-import { findLevel, roomRing } from './plan';
+import { findLevel, nextId, roomRing } from './plan';
 import { levelElevation } from './levels';
 import { pointInPolygon } from './geometry/polygon';
 import type { EditResult } from './edit';
@@ -30,6 +30,10 @@ export type Mount = 0 | 1 | 2 | 3;
 export interface FixtureType {
   id: Id; name: LName;
   shape: 'cyl' | 'box' | 'sphere';
+  /** A GLB body in `plan.models` that replaces the simple shape. Upright, lit face down. */
+  model?: Id;
+  /** Degrees (x, y, z) that stand the model upright; turns the body only, never the light. */
+  modelRot?: [number, number, number];
   /** Body size in metres: x, y (along the axis), z. */
   size: [number, number, number];
   /** Lights in all directions (a bulb) instead of a cone. */
@@ -162,7 +166,7 @@ export function duplicateFixtures(plan: Plan, ids: readonly number[], dx = 0.5, 
 
 export function addFixtureType(plan: Plan, base: Partial<FixtureType> & { name: LName }): EditResult & { index?: number } {
   const tab = ensureFixtures(plan);
-  const id = `t${tab.types.length + 1}`;
+  const id = nextId('t', tab.types.map((x) => x.id)); // unique even after a type was removed
   const t: FixtureType = { ...DEFAULT_TYPES[0], size: [...DEFAULT_TYPES[0].size] as [number, number, number], ...base, id };
   if (!(t.lumens >= 0 && t.lumens <= 200000) || !(t.beam > 0 && t.beam <= 360)) return bad('Lumens must be 0 to 200000 and the beam 1 to 360 degrees.');
   tab.types.push(t);
@@ -207,6 +211,82 @@ export function addIesProfile(plan: Plan, profile: IesProfile): EditResult {
   return { ok: true, warnings: [] };
 }
 
+// ---- the fixture library: types and the sources they share ------------------------------------------------------
+//
+// A type's IES profile and GLB body are stored once in the plan (`plan.ies`, `plan.models`) and any number of types point at them.
+// Picking an existing source instead of uploading the same file again keeps the project small: the web app saves, sends and parses
+// every stored file, so a copy per type makes the whole design heavier. Sources no type (or prop) uses are dropped.
+
+/** Fixtures placed per type index. */
+export function fixtureTypeUsage(plan: Plan): number[] {
+  const tab = plan.fixtures, n = new Array<number>(tab?.types.length ?? 0).fill(0);
+  for (const r of tab?.rows ?? []) if (r[F.t] < n.length) n[r[F.t]]++;
+  return n;
+}
+
+const sameIes = (a: IesProfile, b: IesProfile): boolean =>
+  a.type === b.type && a.v.length === b.v.length && a.h.length === b.h.length && JSON.stringify([a.v, a.h, a.cd]) === JSON.stringify([b.v, b.h, b.cd]);
+
+/** Stores an IES profile, or reuses the identical one already in the plan (same angles and candela). Returns the id in use. */
+export function storeIesProfile(plan: Plan, profile: IesProfile): EditResult & { id?: Id; reused?: boolean } {
+  const same = Object.values(plan.ies ?? {}).find((x) => sameIes(x, profile));
+  if (same) return { ok: true, warnings: [], id: same.id, reused: true };
+  const r = addIesProfile(plan, profile);
+  return r.ok ? { ...r, id: profile.id, reused: false } : r;
+}
+
+/** Drops IES profiles that no fixture type uses. */
+export function collectIes(plan: Plan): void {
+  if (!plan.ies) return;
+  const used = new Set((plan.fixtures?.types ?? []).map((t) => t.ies).filter((x): x is Id => !!x));
+  for (const id of Object.keys(plan.ies)) if (!used.has(id)) delete plan.ies[id];
+  if (Object.keys(plan.ies).length === 0) delete plan.ies;
+}
+
+/** Points a type at a stored IES profile (its lumens and beam follow the file) or, with null, back to its own beam. */
+export function setFixtureIes(plan: Plan, index: number, iesId: Id | null): EditResult {
+  const t = plan.fixtures?.types[index];
+  if (!t) return bad('That fixture type does not exist.');
+  if (iesId === null) { delete t.ies; collectIes(plan); return { ok: true, warnings: [] }; }
+  const p = plan.ies?.[iesId];
+  if (!p) return bad('That IES profile does not exist.');
+  t.ies = iesId; t.omni = false;
+  if (p.lumens > 0) t.lumens = Math.min(200000, Math.round(p.lumens));
+  if (p.beam > 0) t.beam = Math.min(360, Math.max(1, Math.round(p.beam * 10) / 10));
+  if (p.watts > 0) t.watts = p.watts;
+  collectIes(plan);
+  return { ok: true, warnings: [] };
+}
+
+/** A copy of a type (same sources, nothing stored twice). Returns the new index. */
+export function duplicateFixtureType(plan: Plan, index: number, name?: LName): EditResult & { index?: number } {
+  const t = plan.fixtures?.types[index];
+  if (!t) return bad('That fixture type does not exist.');
+  const { id: _id, ...rest } = t;
+  return addFixtureType(plan, { ...rest, size: [...t.size], modelRot: t.modelRot ? [...t.modelRot] : undefined, name: name ?? { en: `${t.name.en ?? t.id} (copy)`, ar: `${t.name.ar ?? t.name.en ?? t.id} (نسخة)` } });
+}
+
+/** Removes a type. Its fixtures move to `replaceWith` (an index in the list before the removal). The last type cannot go. */
+export function removeFixtureType(plan: Plan, index: number, replaceWith: number): EditResult {
+  const tab = plan.fixtures;
+  if (!tab || !tab.types[index]) return bad('That fixture type does not exist.');
+  if (tab.types.length < 2) return bad('A project keeps at least one fixture type.');
+  const used = tab.rows.some((r) => r[F.t] === index);
+  if (used && (replaceWith === index || !tab.types[replaceWith])) return bad('Choose another type for the fixtures of this one.');
+  for (const r of tab.rows) {
+    if (r[F.t] === index) r[F.t] = replaceWith;
+    if (r[F.t] > index) r[F.t]--;
+  }
+  tab.types.splice(index, 1);
+  collectIes(plan);
+  if (plan.models) { // a model used by nothing any more goes too (same rule as models.ts)
+    const keep = new Set([...plan.levels.flatMap((l) => l.props.map((p) => p.asset)), ...tab.types.map((t) => t.model).filter((x): x is Id => !!x)]);
+    for (const id of Object.keys(plan.models)) if (!keep.has(id)) delete plan.models[id];
+    if (Object.keys(plan.models).length === 0) delete plan.models;
+  }
+  return { ok: true, warnings: [] };
+}
+
 // ---- where a fixture is, and what it gives -------------------------------------------------------------------------
 
 /** Ceiling height of the room under (x, z) on a level, or the level's clear height when the point is in no room. Relative to the floor. */
@@ -232,6 +312,21 @@ export function fixtureAim(row: readonly number[]): [number, number, number] {
   return [Math.sin(t) * Math.cos(p), -Math.cos(t), Math.sin(t) * Math.sin(p)];
 }
 
+/**
+ * The inverse of `fixtureAim`: the pan and tilt (degrees) that make a fixture point along `dir`. Pan is in (-180, 180], tilt in [0, 180].
+ * Pointing straight up or down has no pan of its own, so `keepPan` (the fixture's current pan) is kept. Rounded to 0.01 degree.
+ * Turning a light about its own axis changes nothing here: a spot is symmetric, so only the direction is stored.
+ */
+export function panTiltFromAim(dir: readonly [number, number, number], keepPan = 0): { pan: number; tilt: number } {
+  const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+  const x = dir[0] / len, y = dir[1] / len, z = dir[2] / len;
+  const tilt = (Math.acos(Math.max(-1, Math.min(1, -y))) * 180) / Math.PI;
+  const flat = Math.hypot(x, z) < 1e-6;
+  const pan = flat ? keepPan : (Math.atan2(z, x) * 180) / Math.PI;
+  const r = (n: number) => Math.round(n * 100) / 100 + 0; // + 0 turns -0 into 0
+  return { pan: r(pan), tilt: r(tilt) };
+}
+
 export interface Effective { on: boolean; dim: number }
 export function effective(tab: FixtureTable, row: readonly number[]): Effective {
   const g = row[F.grp] ? tab.groups.find((x) => x.id === row[F.grp]) : undefined;
@@ -252,7 +347,8 @@ export function typeOptics(plan: Plan, type: FixtureType): { cd: number; halfAng
   return { cd: type.lumens / (2 * Math.PI * (1 - Math.cos(((type.beam / 2) * Math.PI) / 180))), halfAngle: half, penumbra: 0.5 };
 }
 
-export interface LightSource { x: number; y: number; z: number; dir: [number, number, number]; cd: number; halfAngle: number; penumbra: number; omni: boolean; rgb: number; count: number }
+/** `t` is the fixture type's index for a single fixture, -1 for a merged cluster. */
+export interface LightSource { x: number; y: number; z: number; dir: [number, number, number]; cd: number; halfAngle: number; penumbra: number; omni: boolean; rgb: number; count: number; t: number }
 
 /**
  * The lights the renderer should create right now. Real lights cost every pixel of every lit surface, so only `budget` are made:
@@ -277,7 +373,7 @@ export function lightSources(plan: Plan, cam: { x: number; y: number; z: number 
   }
   cands.sort((a, b) => b.score - a.score || a.row[F.id] - b.row[F.id]);
   const near = Math.min(cands.length, Math.max(1, Math.floor(budget * 0.75)));
-  const out: LightSource[] = cands.slice(0, near).map((c) => ({ x: c.x, y: c.y, z: c.z, dir: fixtureAim(c.row), cd: c.cd, halfAngle: c.optics.halfAngle, penumbra: c.optics.penumbra, omni: c.type.omni, rgb: c.row[F.rgb], count: 1 }));
+  const out: LightSource[] = cands.slice(0, near).map((c) => ({ x: c.x, y: c.y, z: c.z, dir: fixtureAim(c.row), cd: c.cd, halfAngle: c.optics.halfAngle, penumbra: c.optics.penumbra, omni: c.type.omni, rgb: c.row[F.rgb], count: 1, t: c.row[F.t] }));
   const far = cands.slice(near);
   if (far.length === 0) return out;
   const cells = new Map<string, { sx: number; sy: number; sz: number; w: number; rgb: number; n: number }>();
@@ -290,7 +386,7 @@ export function lightSources(plan: Plan, cam: { x: number; y: number; z: number 
   const room = Math.max(0, budget - out.length);
   const clusters = [...cells.values()].map((k) => ({ ...k, x: k.sx / k.w, y: k.sy / k.w, z: k.sz / k.w, score: k.w / (1 + (k.sx / k.w - cam.x) ** 2 + (k.sy / k.w - cam.y) ** 2 + (k.sz / k.w - cam.z) ** 2) }))
     .sort((a, b) => b.score - a.score).slice(0, room);
-  for (const k of clusters) out.push({ x: k.x, y: k.y, z: k.z, dir: [0, -1, 0], cd: k.w, halfAngle: 90, penumbra: 1, omni: true, rgb: k.rgb, count: k.n });
+  for (const k of clusters) out.push({ x: k.x, y: k.y, z: k.z, dir: [0, -1, 0], cd: k.w, halfAngle: 90, penumbra: 1, omni: true, rgb: k.rgb, count: k.n, t: -1 });
   return out;
 }
 

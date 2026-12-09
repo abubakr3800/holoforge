@@ -26,6 +26,13 @@ export async function preloadModels(plan: Plan): Promise<void> {
   await Promise.all(Object.values(plan.models ?? {}).map(load));
 }
 
+/** The parsed model, or null while it loads (`onReady` fires then) or when it cannot be read. */
+export function modelRoot(model: ModelAsset, onReady?: () => void): THREE.Group | null {
+  const entry = cache.get(keyOf(model));
+  if (!entry) void load(model).then(onReady);
+  return entry?.state === 'ready' ? entry.root : null;
+}
+
 function ghost(root: THREE.Object3D): void {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;

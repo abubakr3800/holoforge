@@ -6,14 +6,19 @@
  * Esc gives the mouse back. Time is capped at 100 ms per frame, and the kernel splits it into 1/240 s steps.
  */
 import * as THREE from 'three';
-import { OPEN_ANGLE, buildWorld, centroid, findLevel, leafDirection, nearestLeaf, playerConfig, roomRing, startState, stepPlayer, type DoorLeaf, type Id, type PlayerState, type World } from '@holoforge/plan-kernel';
+import { OPEN_ANGLE, buildWorld, centroid, findLevel, interiorPoint, leafDirection, nearestLeaf, playerConfig, pointInPolygon, roomRing, startState, stepPlayer, type DoorLeaf, type Id, type PlayerState, type World } from '@holoforge/plan-kernel';
 import type { Store } from '../../state/store';
 import { t } from '../../i18n';
 import { h } from '../../ui/dom';
 import { buildLevelGroup, disposeObject, paletteFromCss } from '../view3d/sceneBuilder';
+import { buildFixtures } from '../view3d/fixtureScene';
+import { openStartPicker, type PickerHandle } from './startPicker';
 
 const DOOR_SPEED = 3.2; // radians per second (a door opens in about half a second)
+const RELIGHT = 2.5;    // metres walked before the nearest lights are chosen again (only some fixtures become real lights)
 const LOOK = 0.0022;    // radians per pixel of mouse movement
+
+let startOffered = false; // the start map opens by itself once per page load, so the choice is easy to find
 
 export class WalkView {
   private renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -35,19 +40,27 @@ export class WalkView {
   private prompt: HTMLElement;
   private hint: HTMLElement;
   private cleanup: (() => void)[] = [];
+  private picker: PickerHandle | null = null;
+  private lights: THREE.Group | null = null;
+  private lightsAt: [number, number] = [0, 0];
+  private lightsTime = 0;
 
   constructor(private host: HTMLElement, private store: Store, private hooks: { onFrame(ms: number, calls: number): void; onInfo(text: string): void }) {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.domElement.className = 'plan-canvas';
     this.renderer.domElement.tabIndex = 0;
     host.append(this.renderer.domElement);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // shadows are drawn again when the lights change or a door moves, not every frame
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 1.15));
     const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(-6, 12, 8); this.scene.add(sun);
 
     this.prompt = h('div', { class: 'walk-prompt' });
     this.hint = h('div', { class: 'view3d-hint' }, t('builder.walk.hint'));
     this.hud = h('div', { class: 'walk-hud' }, h('div', { class: 'walk-cross' }), this.prompt,
-      h('button', { class: 'btn walk-respawn', onclick: () => { this.spawn(); } }, t('builder.walk.respawn')));
+      h('div', { class: 'walk-tools' },
+        h('button', { class: 'btn', onclick: () => { this.spawn(); } }, t('builder.walk.respawn')),
+        h('button', { class: 'btn btn--primary', onclick: () => this.chooseStart() }, t('builder.walk.chooseStart'))));
     host.append(this.hud, this.hint);
 
     this.ro = new ResizeObserver(() => this.resize());
@@ -57,25 +70,36 @@ export class WalkView {
     this.unsubscribe = store.subscribe((_s, c) => { if (c.has('plan') || c.has('theme') || c.has('levelId')) this.rebuild(); });
     this.rebuild();
     this.spawn();
+    if (!startOffered && !store.state.plan.start && (findLevel(store.state.plan, store.state.levelId)?.rooms.length ?? 0) > 0) { startOffered = true; this.chooseStart(); }
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
 
   dispose(): void {
-    cancelAnimationFrame(this.raf); this.unsubscribe(); this.ro.disconnect(); this.cleanup.forEach((f) => f());
+    cancelAnimationFrame(this.raf); this.picker?.close(); this.unsubscribe(); this.ro.disconnect(); this.cleanup.forEach((f) => f());
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
     if (this.building) disposeObject(this.building);
     this.renderer.dispose(); this.renderer.domElement.remove(); this.hud.remove(); this.hint.remove();
   }
 
-  /** Puts the player in the middle of the first room, facing along +z (into the plan). */
+  /** Puts the player at the saved start of this level (`plan.start`: a spot and a direction), else in the middle of the first room, facing +z. */
   private spawn(): void {
     const { plan, levelId } = this.store.state;
-    const room = findLevel(plan, levelId)?.rooms[0];
+    const level = findLevel(plan, levelId);
+    const start = plan.start?.level === levelId ? plan.start : undefined;
+    const room = (start && level?.rooms.find((r) => r.id === start.room)) || level?.rooms[0];
     const ring = room && roomRing(plan, room);
-    const [x, z] = ring ? centroid(ring) : [0, 0];
-    this.player = startState(x, z, 0); this.pitch = 0;
+    const own = start && room?.id === start.room ? start : undefined; // a saved spot only counts for its own room
+    const [x, z] = own?.at && ring && pointInPolygon(own.at, ring) ? own.at : ring ? (own ? interiorPoint(ring) : centroid(ring)) : [0, 0];
+    this.player = startState(x, z, own?.yaw ?? 0); this.pitch = 0;
     this.angles = {}; this.targets = {};
+  }
+
+  /** Opens the map where the start is chosen; the mouse is released and the walk pauses its keys until it closes. */
+  private chooseStart(): void {
+    if (this.picker || !findLevel(this.store.state.plan, this.store.state.levelId)?.rooms.length) return;
+    this.keys.clear();
+    this.picker = openStartPicker(this.host, this.store, () => { this.picker = null; this.spawn(); this.renderer.domElement.focus(); });
   }
 
   private resize(): void {
@@ -102,7 +126,27 @@ export class WalkView {
       this.angles[leaf.id] ??= 0; this.targets[leaf.id] ??= this.angles[leaf.id] > 0 ? OPEN_ANGLE : 0;
       this.poseLeaf(leaf);
     }
+    this.lights = null;
+    this.relight();
     this.scene.add(this.building);
+  }
+
+  /** The fixtures of this level: their bodies and the nearest real lights (with shadows), chosen around where the player stands. */
+  private relight(): void {
+    const { plan, levelId } = this.store.state, level = findLevel(plan, levelId);
+    if (!this.building || !level) return;
+    if (this.lights) { this.building.remove(this.lights); disposeObject(this.lights); }
+    const eye = new THREE.Vector3(this.player.x, this.player.y + 1.5, this.player.z);
+    this.lights = buildFixtures(plan, level, [], eye, () => this.rebuild());
+    this.building.add(this.lights);
+    this.building.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.userData.noShadow) return;
+      m.receiveShadow = true;
+      m.castShadow = !(Array.isArray(m.material) ? m.material : [m.material]).some((x) => x.transparent);
+    });
+    this.lightsAt = [this.player.x, this.player.z]; this.lightsTime = performance.now();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private poseLeaf(leaf: DoorLeaf): void {
@@ -152,9 +196,10 @@ export class WalkView {
       { forward: k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), right: k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), run: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'), jump: this.keys.has('Space') }, dt);
     for (const leaf of this.world.leaves) {
       const cur = this.angles[leaf.id] ?? 0, goal = this.targets[leaf.id] ?? 0;
-      if (cur !== goal) { this.angles[leaf.id] = cur < goal ? Math.min(goal, cur + DOOR_SPEED * dt) : Math.max(goal, cur - DOOR_SPEED * dt); this.poseLeaf(leaf); }
+      if (cur !== goal) { this.renderer.shadowMap.needsUpdate = true; this.angles[leaf.id] = cur < goal ? Math.min(goal, cur + DOOR_SPEED * dt) : Math.max(goal, cur - DOOR_SPEED * dt); this.poseLeaf(leaf); }
     }
     const p = this.player;
+    if (Math.hypot(p.x - this.lightsAt[0], p.z - this.lightsAt[1]) > RELIGHT && now - this.lightsTime > 500) this.relight();
     this.camera.position.set(p.x, p.y + cfg.eye, p.z);
     this.camera.rotation.set(this.pitch, p.yaw + Math.PI, 0, 'YXZ');
     this.renderer.render(this.scene, this.camera);

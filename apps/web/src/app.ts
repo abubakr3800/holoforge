@@ -29,7 +29,8 @@ import { h } from './ui/dom';
 import { showIssues, toast } from './ui/toast';
 import { runEdit } from './ui/actions';
 import { statusbar, toolbar, topbar } from './ui/chrome';
-import { emptyState, renderDrawer, renderInspector, type DrawerTab } from './ui/panels';
+import { fixtureHooks } from './ui/fixtureManager';
+import { drawerHooks, emptyState, renderDrawer, renderInspector, type DrawerTab } from './ui/panels';
 import { exportGlb } from './export/glb';
 import { GlbImportError, readGlbFile } from './import/glb';
 import { analyzeGlbBuilding } from './import/buildingFromGlb';
@@ -106,6 +107,16 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
         try { const blob = await exportGlb(store.state.plan, store.state.name, { lightMode }); download(`${fileBase()}${lightMode === 'physical' ? '-physical' : ''}.glb`, blob); }
         catch { toast(t('builder.export.glbFailed'), 'error'); }
       },
+      exportFbx: async () => {
+        const ar = document.documentElement.lang === 'ar';
+        try {
+          const glb = await exportGlb(store.state.plan, store.state.name, { lightMode: 'physical' }); // the FBX is made from the real-candela GLB
+          const r = await fetch('/__fbx', { method: 'POST', headers: { 'x-hf': '1' }, body: glb });
+          if (r.status === 404) throw new Error(ar ? 'تصدير FBX شغال مع npm run dev بس، والـ worker بتاع السيرفر لسه ما اتعملش' : 'FBX export works with npm run dev only; the server worker is not built yet');
+          if (!r.ok) throw new Error((await r.text()).slice(0, 300));
+          download(`${fileBase()}.fbx`, await r.blob());
+        } catch (e) { toast(`${ar ? 'تعذّر تصدير FBX: ' : 'FBX export failed: '}${(e as Error).message}`, 'error'); }
+      },
       exportJson: () => download(`${fileBase()}.holoforge-env.json`, new Blob([JSON.stringify(store.state.plan, null, 2)], { type: 'application/json' })),
       importJson: async (file) => {
         try { const plan = JSON.parse(await file.text()); if (!isPlan(plan)) throw new Error('schema'); store.load(plan); autosave.touch(); planView?.fit(); }
@@ -117,8 +128,10 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
           const { plan, levelId } = store.state;
           const pts = (findLevel(plan, levelId)?.rooms ?? []).flatMap((r) => roomRing(plan, r) ?? []);
           const b = pts.length ? bbox(pts) : { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
-          const done = runEdit(store, (p) => addModelProp(p, levelId, glb, { position: [(b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2], reference }));
-          if (done.ok) { toast(t('builder.models.added', { name: glb.name })); (planView ?? view3d)?.fit(); }
+          // Many models are authored in cm or mm; glTF means metres. Over 5 m is taken as a unit mistake.
+          const big = Math.max(...glb.size), scale = reference || big <= 5 ? 1 : big * 0.01 <= 5 ? 0.01 : 0.001;
+          const done = runEdit(store, (p) => addModelProp(p, levelId, glb, { scale, position: [(b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2], reference }));
+          if (done.ok) { toast(t('builder.models.added', { name: glb.name }) + (scale === 1 ? '' : ` (×${scale})`)); (planView ?? view3d)?.fit(); }
         } catch (e) {
           toast(t(`builder.models.${e instanceof GlbImportError ? e.code : 'parse'}`), 'error');
         }
@@ -190,6 +203,8 @@ function mountEditor(root: HTMLElement, store: Store, ctx: EditorCtx): { dispose
     });
     topBarRef = topBar; topBar.setSave(autosave.state);
     const tools = toolbar(store);
+    drawerHooks.openModels = () => { tab = 'models'; refresh(); };
+    fixtureHooks.place = (type) => { fixtureHooks.type = type; store.set({ mode: 'plan', tool: 'fixture' }); };
     root.replaceChildren(h('div', { class: 'app' }, topBar.el, tools.el, drawer, canvasHost, inspector, status.el));
     canvasHost.append(empty);
 

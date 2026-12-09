@@ -3,6 +3,7 @@
  * Only binary glTF (.glb) is accepted: a .gltf that points at other files cannot be stored inside a plan.
  * Meshopt-compressed files work; Draco-compressed ones are refused with a clear message.
  */
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -30,16 +31,19 @@ export function fromDataUrl(data: string): ArrayBuffer {
   return out.buffer;
 }
 
+let draco: DRACOLoader | null = null;
+
 /** Parses a .glb into a three.js scene. Throws GlbImportError. */
 export async function parseGlb(buffer: ArrayBuffer): Promise<THREE.Group> {
   if (buffer.byteLength < 20 || new DataView(buffer).getUint32(0, true) !== MAGIC) throw new GlbImportError('notGlb', 'This is not a binary glTF (.glb) file.');
   try {
-    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    draco ??= new DRACOLoader().setDecoderPath('draco/'); // decoder files are in apps/web/public/draco
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
     const gltf = await loader.parseAsync(buffer, '');
     return gltf.scene;
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e);
-    if (/draco/i.test(text)) throw new GlbImportError('draco', 'Draco-compressed models are not supported yet.');
+    if (/draco/i.test(text)) throw new GlbImportError('draco', `Draco decoding failed: ${text}`);
     throw new GlbImportError('parse', `The model could not be read: ${text}`);
   }
 }

@@ -102,6 +102,8 @@ def main():
         problems.append(f"fixtures {before['fixtures']} -> {after['fixtures']}")
     if after['meshes'] < before['meshes']:
         problems.append(f"meshes {before['meshes']} -> {after['meshes']}")
+    if lights == 'keep' and after['lights'] != before['lights']:
+        problems.append(f"lights {before['lights']} -> {after['lights']}")  # the FBX lost lights on the way
     for a, b in zip(before['dims_sorted_m'], after['dims_sorted_m']):
         if abs(a - b) > REPORT_TOL * max(abs(a), 1.0):
             problems.append(f"size {before['dims_sorted_m']} -> {after['dims_sorted_m']}")

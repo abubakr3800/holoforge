@@ -25,8 +25,9 @@ import { snapPoint, type Snapped } from '../../tools/snap';
 import { emptyOverlay, type Tool } from '../../tools/types';
 import { toast } from '../../ui/toast';
 import { edgeFrame, moveRooms, openingDepths, type Opening } from '@holoforge/plan-kernel';
+import { drawerHooks } from '../../ui/panels';
 import { createFixtureTool } from '../../tools/fixtureTool';
-import { F as FX, fixtureAim, fixtureSelectionId, findRow, parseFixtureId, moveFixtures } from '@holoforge/plan-kernel';
+import { F as FX, fixtureAim, fixtureSelectionId, findRow, parseFixtureId, moveFixtures, updateProp } from '@holoforge/plan-kernel';
 import { createOpeningTool } from '../../tools/openingTool';
 import { createAttachTool } from '../../tools/attachRoom';
 import { createDivideTool } from '../../tools/divideRoom';
@@ -62,6 +63,20 @@ export class PlanView {
   private lastRaw: Vec2 = [0, 0];
   private grab: { ids: Id[]; start: Vec2; base: Vec2; delta: Vec2 } | null = null;
   private ghostRings: Vec2[][] = [];
+  /** The clicked model, which shows its handles: corners scale it, the round knob turns it. */
+  private activeProp: Id | null = null;
+  private gizmo: { mode: 'scale' | 'rotate'; start: Vec2; scale: number; rotationY: number; next: { scale: number; rotationY: number } } | null = null;
+
+  private handles() {
+    const { plan, levelId } = this.store.state;
+    const prop = findLevel(plan, levelId)?.props.find((p) => p.id === this.activeProp);
+    if (!prop || this.tool) return null;
+    const shown = { ...prop, ...this.gizmo?.next }, ring = propFootprint(plan, shown);
+    if (!ring) return null;
+    const px = 1 / this.view.scale, top: Vec2 = [(ring[0]![0] + ring[1]![0]) / 2, (ring[0]![1] + ring[1]![1]) / 2];
+    const knob: Vec2 = [top[0] - Math.sin(shown.rotationY) * 28 * px, top[1] - Math.cos(shown.rotationY) * 28 * px];
+    return { prop, ring, top, knob, px };
+  }
   private view: View;
   private contentDirty = true;
   private gridDirty = true;
@@ -240,8 +255,8 @@ export class PlanView {
     for (const prop of level?.props ?? []) { // imported GLB models: their footprint, under the rooms
       const ring = propFootprint(plan, prop);
       if (!ring) continue;
-      this.content.add(this.mesh(this.shape(ring), red, 0.05, prop.reference ? 0.08 : 0.18));
-      this.content.add(this.outline(ring, red, 0.06));
+      this.content.add(this.mesh(this.shape(ring), red, prop.reference ? 0.05 : 0.35, prop.reference ? 0.08 : 0.18));
+      this.content.add(this.outline(ring, red, prop.reference ? 0.06 : 0.36));
     }
     for (const e of this.entries) {
       const selected = selection.includes(e.room.id);
@@ -343,6 +358,12 @@ export class PlanView {
     this.overlayLabels = [];
     const o = this.tool?.overlay() ?? emptyOverlay();
     for (const pts of this.ghostRings) o.polys.push({ pts, closed: true, tone: 'ghost' });
+    const hd = this.handles();
+    if (hd) {
+      const dot = ([x, z]: Vec2, n: number) => Array.from({ length: n }, (_, i): Vec2 => [x + 6 * hd.px * Math.cos(((i + 0.5) * 2 * Math.PI) / n), z + 6 * hd.px * Math.sin(((i + 0.5) * 2 * Math.PI) / n)]);
+      o.polys.push({ pts: hd.ring, closed: true, tone: 'ghost' }, { pts: [hd.top, hd.knob], closed: false, tone: 'ghost' }, { pts: dot(hd.knob, 16), closed: true, tone: 'ghost' });
+      for (const c of hd.ring) o.polys.push({ pts: dot(c, 4), closed: true, tone: 'ghost' });
+    }
     const red = cssColor('--c-red');
     for (const poly of o.polys) {
       const geo = new THREE.BufferGeometry().setFromPoints(poly.pts.map(([x, z]) => pt(x, z, 0.5)));
@@ -371,7 +392,20 @@ export class PlanView {
 
   private startGrab(screen: [number, number], shift: boolean): void {
     const [wx, wz] = screenToWorld(this.view, screen[0], screen[1]);
+    const hd = this.handles();
+    if (hd) {
+      const near = (p: Vec2) => Math.hypot(p[0] - wx, p[1] - wz) <= 10 * hd.px;
+      const mode = near(hd.knob) ? 'rotate' : hd.ring.some(near) ? 'scale' : null;
+      if (mode) { const { scale, rotationY } = hd.prop; this.gizmo = { mode, start: [wx, wz], scale, rotationY, next: { scale, rotationY } }; return; }
+    }
+    this.activeProp = null;
+    this.redrawOverlay();
     const id = this.pick(wx, wz);
+    if (id === undefined || this.entries.some((e) => e.room.id === id)) { // a model lies on the floor: it wins over the room
+      const { plan, levelId } = this.store.state;
+      const prop = [...(findLevel(plan, levelId)?.props ?? [])].reverse().find((p) => { const ring = !p.reference && propFootprint(plan, p); return ring && pointInPolygon([wx, wz], ring); });
+      if (prop) { this.activeProp = prop.id; this.store.set({ selection: [] }); this.redrawOverlay(); this.grab = { ids: [`pr:${prop.id}`], start: [wx, wz], base: [prop.position[0], prop.position[2]], delta: [0, 0] }; return; }
+    }
     if (id === undefined) return;
     if (id.startsWith('fx:')) {
       const cur = this.store.state.selection;
@@ -398,6 +432,9 @@ export class PlanView {
     g.delta = [snapped.x - g.base[0], snapped.z - g.base[1]];
     this.ghostRings = this.entries.filter((e) => g.ids.includes(e.room.id)).map((e) => e.ring.map(([x, z]) => [x + g.delta[0], z + g.delta[1]] as Vec2));
     for (const s of g.ids) {
+      const prop = s.startsWith('pr:') ? findLevel(this.store.state.plan, this.store.state.levelId)?.props.find((p) => p.id === s.slice(3)) : undefined;
+      const ring = prop && propFootprint(this.store.state.plan, prop);
+      if (ring) this.ghostRings.push(ring.map(([x, z]) => [x + g.delta[0], z + g.delta[1]] as Vec2));
       const n = parseFixtureId(s), r = n === null ? undefined : findRow(this.store.state.plan, n);
       if (r) this.ghostRings.push(Array.from({ length: 16 }, (_, i) => [r[FX.x] + g.delta[0] + 0.12 * Math.cos((i * Math.PI) / 8), r[FX.z] + g.delta[1] + 0.12 * Math.sin((i * Math.PI) / 8)] as Vec2));
     }
@@ -408,7 +445,10 @@ export class PlanView {
   private commitGrab(): void {
     const g = this.grab!;
     this.grab = null; this.ghostRings = [];
-    if (g.delta[0] !== 0 || g.delta[1] !== 0) runEdit(this.store, (p) => g.ids[0].startsWith('fx:') ? moveFixtures(p, g.ids.map((s) => parseFixtureId(s)!), g.delta[0], g.delta[1]) : moveRooms(p, g.ids, g.delta[0], g.delta[1]));
+    if (g.delta[0] !== 0 || g.delta[1] !== 0) runEdit(this.store, (p) => g.ids[0].startsWith('pr:') ? (() => {
+      const prop = p.levels.flatMap((l) => l.props).find((q) => q.id === g.ids[0].slice(3))!;
+      return updateProp(p, prop.id, { position: [prop.position[0] + g.delta[0], prop.position[1], prop.position[2] + g.delta[1]] });
+    })() : g.ids[0].startsWith('fx:') ? moveFixtures(p, g.ids.map((s) => parseFixtureId(s)!), g.delta[0], g.delta[1]) : moveRooms(p, g.ids, g.delta[0], g.delta[1]));
     this.redrawOverlay();
   }
 
@@ -520,7 +560,7 @@ export class PlanView {
     };
 
     on(el, 'contextmenu', (e) => e.preventDefault());
-    on(el, 'wheel', (e) => { e.preventDefault(); const [sx, sy] = local(e); this.setView(zoomAt(this.view, sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)))); }, { passive: false });
+    on(el, 'wheel', (e) => { e.preventDefault(); const [sx, sy] = local(e); this.setView(zoomAt(this.view, sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)))); this.redrawOverlay(); }, { passive: false });
     on(el, 'pointerdown', (e) => {
       el.setPointerCapture(e.pointerId);
       drag = { x: e.clientX, y: e.clientY, moved: 0, pan: e.button === 1 || e.button === 2 || this.spaceDown };
@@ -532,6 +572,19 @@ export class PlanView {
       this.lastRaw = [wx, wz]; this.shift = e.shiftKey;
       if (this.tool && !drag?.pan) { const p = this.snapped([wx, wz], e.shiftKey); this.tool.move(p); this.hooks.onCursor(p.x, p.z); this.redrawOverlay(); }
       else this.hooks.onCursor(wx, wz);
+      if (this.gizmo) {
+        const g = this.gizmo, p = findLevel(this.store.state.plan, this.store.state.levelId)?.props.find((q) => q.id === this.activeProp);
+        if (!p) return;
+        const from: Vec2 = [g.start[0] - p.position[0], g.start[1] - p.position[2]], to: Vec2 = [wx - p.position[0], wz - p.position[2]];
+        if (g.mode === 'scale') g.next.scale = Math.min(1000, Math.max(0.001, (g.scale * Math.hypot(...to)) / (Math.hypot(...from) || 1)));
+        else {
+          const turn = g.rotationY + Math.atan2(to[0], to[1]) - Math.atan2(from[0], from[1]), step = Math.PI / 12;
+          const angle = this.store.state.snap && !e.shiftKey ? Math.round(turn / step) * step : turn;
+          g.next.rotationY = Math.atan2(Math.sin(angle), Math.cos(angle));
+        }
+        this.redrawOverlay();
+        return;
+      }
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -540,6 +593,14 @@ export class PlanView {
       else if (this.grab && drag.moved >= 5) this.updateGrab([wx, wz]);
     });
     on(el, 'pointerup', (e) => {
+      if (this.gizmo) {
+        const { next } = this.gizmo, id = this.activeProp!;
+        this.gizmo = null; drag = null;
+        runEdit(this.store, (p) => updateProp(p, id, next));
+        this.redrawOverlay();
+        return;
+      }
+      if (this.activeProp && drag && !drag.pan && drag.moved < 5) { this.grab = null; drag = null; return; } // a click on a model
       if (this.grab && drag && drag.moved >= 5) { this.commitGrab(); drag = null; return; }
       this.grab = null;
       if (drag && !drag.pan && drag.moved < 5 && this.tool) {
@@ -579,6 +640,7 @@ export class PlanView {
         this.store.edit((p) => { result = removeCorner(p, this.store.state.levelId, this.hover, 15 / this.view.scale); });
         if (result === 'refused') toast(document.documentElement.lang === 'ar' ? 'لا يمكن حذف هذا الركن' : 'This corner cannot be removed', 'warn');
       }
+      else if (e.key === 'g' || e.key === 'G') { this.store.set({ tool: 'select' }); drawerHooks.openModels(); }
       else if (e.key === 'v' || e.key === 'V') this.store.set({ tool: 'select' });
       else if (e.key === 'r' || e.key === 'R') this.store.set({ tool: 'room' });
       else if (e.key === 'p' || e.key === 'P') this.store.set({ tool: 'draw' });

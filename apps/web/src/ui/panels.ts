@@ -1,11 +1,13 @@
 /** Left drawer (levels, rooms, library), right inspector, and the empty-state card. */
 import { parseFixtureId } from '@holoforge/plan-kernel';
 import { fixtureInspector } from '../tools/fixtureTool';
-import { PRESETS, addProp, playerConfig, removeProp, updateProp, type Prop, type PropPatch, setExteriorFinish, setFinish, type MaterialPatch, type Surface, type SurfaceMaterial, bbox, detachRoom, removeOpening, updateOpening, type Opening, findLevel, moveVertex, rectOf, removeRoom, roomRing, setAttach, setRoomSize, setWallThickness, signedArea, type Level, type Room } from '@holoforge/plan-kernel';
+import { fixtureDrawerList } from './fixtureManager';
+import { PRESETS, renameModel, removeModel, addProp, playerConfig, removeProp, updateProp, type Prop, type PropPatch, setExteriorFinish, setFinish, type MaterialPatch, type Surface, type SurfaceMaterial, bbox, detachRoom, removeOpening, updateOpening, type Opening, findLevel, moveVertex, rectOf, removeRoom, roomRing, setAttach, setRoomSize, setWallThickness, signedArea, type Level, type Room } from '@holoforge/plan-kernel';
 import type { Store } from '../state/store';
 import { getLang, pickName, t } from '../i18n';
 import { formatWithUnit } from '../units';
 import { h, icon } from './dom';
+import { pickModel } from './chrome';
 import { runEdit } from './actions';
 import { lengthField, numberField, readout, selectField, textField } from './fields';
 import { toast } from './toast';
@@ -33,7 +35,6 @@ export function renderInspector(host: HTMLElement, store: Store): void {
       lengthField({ label: t('builder.inspector.wallThickness'), valueM: plan.wallThickness, unit, min: 0.01, max: 2, onCommit: (m) => runEdit(store, (p) => setWallThickness(p, m)) }),
       level.rooms.length > 1 && h('button', { class: 'btn', onclick: () => selectAllRooms(store) }, document.documentElement.lang === 'ar' ? 'تحديد كل الغرف (Ctrl+A)' : 'Select all rooms (Ctrl+A)')),
     levelGroup(store, level),
-    ...(level.props.length > 0 ? [modelsGroup(store, level)] : []),
     group(t('builder.materials.title'), finishRow(store, t('builder.materials.exterior'), plan.exteriorWall ? plan.materials?.[plan.exteriorWall] : undefined, (patch) => runEdit(store, (p) => setExteriorFinish(p, patch)))),
     walkGroup(store),
     h('p', { class: 'hint' }, t('builder.inspector.hint')),
@@ -132,6 +133,7 @@ function modelsGroup(store: Store, level: Level): HTMLElement {
       lengthField({ label: t('builder.models.z'), valueM: prop.position[2], unit, min: -100000, max: 100000, onCommit: (m) => set(prop.id, { position: at(2, m) }) }),
       lengthField({ label: t('builder.models.elevation'), valueM: prop.position[1], unit, min: -1000, max: 1000, onCommit: (m) => set(prop.id, { position: at(1, m) }) }),
       numberField({ label: t('builder.models.rotation'), value: Math.round((prop.rotationY * 180) / Math.PI * 1000) / 1000, unit: '°', min: -360, max: 360, onCommit: (v) => set(prop.id, { rotationY: (v * Math.PI) / 180 }) }),
+      lengthField({ label: document.documentElement.lang === 'ar' ? 'الارتفاع الحقيقي' : 'Real height', valueM: (model?.size[1] ?? 0) * prop.scale, unit, min: 0.01, max: 1000, onCommit: (m) => { if (model && model.size[1] > 0) set(prop.id, { scale: m / model.size[1] }); } }),
       numberField({ label: t('builder.models.scale'), value: prop.scale, unit: '×', min: 0.001, max: 1000, onCommit: (v) => set(prop.id, { scale: v }) }),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: prop.reference === true, onchange: (e: Event) => set(prop.id, { reference: (e.target as HTMLInputElement).checked }) }), t('builder.models.reference')),
       h('div', { class: 'row' },
@@ -248,14 +250,16 @@ function cornerRow(store: Store, vertexId: string, index: number, at: readonly [
 
 // ---- left drawer ---------------------------------------------------------------------------------
 
-export type DrawerTab = 'levels' | 'rooms' | 'library';
+export type DrawerTab = 'levels' | 'rooms' | 'models' | 'library';
+/** Lets the toolbar's Models button open the tab (set by the app). */
+export const drawerHooks = { openModels: (): void => {} };
 
 export function renderDrawer(host: HTMLElement, store: Store, tab: DrawerTab, search: string, setTab: (t: DrawerTab) => void, setSearch: (s: string) => void): void {
   const { plan, levelId, selection } = store.state;
   const level = findLevel(plan, levelId);
   host.replaceChildren(h('div', { class: 'tabs', role: 'tablist' },
-    ...(['levels', 'rooms', 'library'] as DrawerTab[]).map((k) =>
-      h('button', { class: 'tab' + (k === tab ? ' is-active' : ''), role: 'tab', 'aria-selected': String(k === tab), onclick: () => setTab(k) }, t(`builder.drawer.${k}`)))));
+    ...(['levels', 'rooms', 'models', 'library'] as DrawerTab[]).map((k) =>
+      h('button', { class: 'tab' + (k === tab ? ' is-active' : ''), role: 'tab', 'aria-selected': String(k === tab), onclick: () => setTab(k) }, k === 'models' ? (document.documentElement.lang === 'ar' ? 'الموديلات' : 'Models') : k === 'library' ? (document.documentElement.lang === 'ar' ? 'الكشافات' : 'Fixtures') : t(`builder.drawer.${k}`)))));
   const body = h('div', { class: 'drawer__body' });
   host.append(body);
   if (tab === 'levels') {
@@ -275,7 +279,20 @@ export function renderDrawer(host: HTMLElement, store: Store, tab: DrawerTab, se
       body.append(h('button', { class: 'list-item' + (selection.includes(r.id) ? ' is-active' : ''), onclick: () => store.set({ selection: [r.id] }) },
         h('span', {}, pickName(r.name, r.id)), h('span', { class: 'list-item__meta', dir: 'ltr' }, `${Math.abs(signedArea(ring)).toFixed(1)} m²`)));
     }
-  } else body.append(h('p', { class: 'hint' }, t('builder.drawer.libraryEmpty')));
+  } else if (tab === 'models') {
+    const ar = document.documentElement.lang === 'ar';
+    body.append(h('button', { class: 'btn btn--primary', onclick: () => pickModel() }, icon('upload'), ar ? 'إضافة موديل' : 'Add model'));
+    for (const m of Object.values(plan.models ?? {})) {
+      const copies = plan.levels.flatMap((l) => l.props).filter((p) => p.asset === m.id).length;
+      body.append(h('div', { class: 'prop' },
+        textField(m.name, m.name, (v) => store.edit((p) => renameModel(p, m.id, v)), 'auto'),
+        h('p', { class: 'hint' }, `${(m.bytes / 1024).toFixed(0)} KB · ${copies} ${ar ? 'نسخة' : 'copies'}`),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn', disabled: !level, onclick: () => { const near = level?.props.find((p) => p.asset === m.id); if (level) runEdit(store, (p) => addProp(p, level.id, m.id, near ? { position: [near.position[0] + 0.5, near.position[1], near.position[2] + 0.5], rotationY: near.rotationY, scale: near.scale } : {})); } }, ar ? 'ضيف نسخة' : 'Place copy'),
+          h('button', { class: 'btn btn--danger', onclick: () => store.edit((p) => removeModel(p, m.id)) }, t('builder.models.delete')))));
+    }
+    if (level && level.props.length > 0) body.append(modelsGroup(store, level));
+  } else body.append(...fixtureDrawerList(store)); // the library tab is the fixture library
 }
 
 // ---- empty state ---------------------------------------------------------------------------------

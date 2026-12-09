@@ -2,7 +2,7 @@
  * Dev-only: POST /__fbx takes a GLB (the physical-light export) and answers with an FBX made by Blender.
  *   - BLENDER_API_URL + BLENDER_API_KEY in apps/web/.env: the Railway service (workers/blender-convert), like CAD_API_URL for DWG.
  *   - otherwise Blender on this PC runs workers/blender-convert/blender_glb_to_fbx.py: BLENDER_PATH, then C:\Program Files\Blender Foundation\Blender *, then `blender` on the PATH.
- * HF_FBX_LIGHTS=keep in .env also writes the lights into the FBX (default none: meshes and fixture empties only).
+ * Lights are written into the FBX by default; HF_FBX_LIGHTS=none in apps/web/.env leaves meshes and fixture empties only.
  * The live site reaches the same service through the PHP API (next step); until then there is no /__fbx there.
  */
 import { execFile } from 'node:child_process';
@@ -33,7 +33,7 @@ export const fbxPlugin = () => ({
       // The custom header forces a CORS preflight, so other websites cannot call this.
       if (req.method !== 'POST' || req.headers['x-hf'] !== '1') return fail(403, 'forbidden');
       const env = loadEnv(server.config.mode, server.config.root, '');
-      const lights = env.HF_FBX_LIGHTS === 'keep' ? 'keep' : 'none';
+      const lights = env.HF_FBX_LIGHTS?.trim() === 'none' ? 'none' : 'keep';
       const remote = env.BLENDER_API_URL?.trim().replace(/\/+$/, ''), key = env.BLENDER_API_KEY?.trim();
       let dir = '';
       try {

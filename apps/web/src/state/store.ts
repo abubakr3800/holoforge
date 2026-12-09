@@ -4,7 +4,7 @@
  * immer so a change never mutates the old plan: that is what lets Step 3 add undo/redo from patches.
  */
 import { applyPatches, enablePatches, produceWithPatches, type Patch } from 'immer';
-import { createEmptyPlan, type Id, type Plan } from '@holoforge/plan-kernel';
+import { createEmptyPlan, findRow, parseFixtureId, type Id, type Plan } from '@holoforge/plan-kernel';
 import type { Lang } from '../i18n';
 import type { Unit } from '../units';
 
@@ -105,7 +105,12 @@ export class Store {
   }
 
   private counts() { return { undoCount: this.past.length, redoCount: this.future.length }; }
-  private roomExists(plan: Plan, id: Id): boolean { return plan.levels.some((l) => l.rooms.some((r) => r.id === id) || l.openings.some((o) => o.id === id)); }
+  /** Whether a selected id still exists after an edit: a fixture (`fx:<n>`), a room or an opening. Anything else is dropped. */
+  private roomExists(plan: Plan, id: Id): boolean {
+    const lamp = parseFixtureId(id);
+    if (lamp !== null) return findRow(plan, lamp) !== undefined; // without this a fixture lost its selection (and its gizmo) on every edit
+    return plan.levels.some((l) => l.rooms.some((r) => r.id === id) || l.openings.some((o) => o.id === id));
+  }
 
   subscribe(l: Listener): () => void { this.listeners.add(l); return () => this.listeners.delete(l); }
 
