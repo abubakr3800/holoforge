@@ -3,7 +3,7 @@
 Bilingual (Arabic/English) platform for building, editing and experiencing 3D simulation projects, with a Laravel 12 + MySQL backend.
 The Aura Mall facade lighting lab is the first sample project and the first module (`lighting`).
 
-open the System structure documentation [here](./holoforge-architecture-report.md)
+open the System structure documentation [here](./Holoforge_Libraries_Technical_Report.md)
 
 **Current state:** the backend (database, revision engine, v1→v2 migration, REST API, queue) exists and is testable.
 The first part of the web client exists (`apps/web`, the Environment Builder shell and 2D plan view, see below); the rest of the client is still to come. You can also drive the API with `curl`/Postman or `tools/e2e.sh`.
