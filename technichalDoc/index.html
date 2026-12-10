@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holoforge — Libraries &amp; Technical Report</title>
+<!-- Short Circuit brand: https://shortcircuit.company/SCbrand -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Poppins:wght@300;400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --red: #eb1b26;      /* Primary Red */
+    --red-dark: #a40e16; /* Dark Red */
+    --black: #000000;
+    --grey: #cccccc;
+    --white: #ffffff;
+    --x: 16px;                    /* body size (X) */
+    --h1: calc(var(--x) * 3);     /* headline: Anton, 3X, all caps */
+    --h2: calc(var(--x) * 1.618); /* subheading: Poppins Medium, X * 1.618 */
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--white); color: var(--black);
+    font-family: 'Poppins', 'IBM Plex Sans Arabic', sans-serif; font-weight: 400;
+    font-size: var(--x); line-height: 1.65;
+  }
+  /* layout: 10% margin each side, content in 80% of the width */
+  main { width: 80%; max-width: 1100px; margin: 0 auto; padding: 40px 0 80px; }
+  @media (max-width: 800px) { main { width: 92%; } }
+
+  main > div[align="center"] { text-align: center; margin-bottom: 24px; }
+  main img { max-width: 100%; height: auto; } /* never distort the logo: width only, ratio kept */
+
+  h1 { font-family: 'Anton', sans-serif; font-weight: 400; text-transform: uppercase;
+       font-size: var(--h1); line-height: 1.1; color: var(--red); margin: 0 0 16px; }
+  h2 { font-weight: 500; font-size: var(--h2); line-height: 1.25; margin: 56px 0 12px;
+       padding-bottom: 8px; border-bottom: 2px solid var(--red); }
+  h3 { font-weight: 500; font-size: calc(var(--x) * 1.25); margin: 36px 0 8px; }
+  h4 { font-weight: 300; text-transform: uppercase; letter-spacing: .08em; margin: 24px 0 6px; }
+  p, li { max-width: 100%; }
+  a { color: var(--red-dark); }
+  a:hover { color: var(--red); }
+  hr { border: 0; border-top: 1px solid var(--grey); margin: 32px 0; }
+  blockquote { margin: 16px 0; padding: 8px 16px; border-left: 4px solid var(--red); background: #f6f6f6; }
+  blockquote p { margin: 6px 0; }
+
+  code { font-family: ui-monospace, Consolas, 'Courier New', monospace; font-size: .88em;
+         background: #f1f1f1; padding: 1px 5px; border-radius: 3px; }
+  pre { background: #f6f6f6; border: 1px solid var(--grey); border-radius: 4px; padding: 14px 16px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: .92em; }
+  th { background: var(--black); color: var(--white); text-align: left; font-weight: 500; }
+  th, td { border: 1px solid var(--grey); padding: 8px 10px; vertical-align: top; }
+  tr:nth-child(even) td { background: #fafafa; }
+
+  .mermaid-box { overflow-x: auto; margin: 20px 0; padding: 12px; border: 1px solid var(--grey); border-radius: 4px; text-align: center; }
+  .mermaid-box svg { max-width: 100%; height: auto; }
+  pre.mermaid { background: none; border: 0; padding: 0; text-align: center; }
+
+  #status { color: var(--red-dark); font-weight: 500; }
+  #status.err { border: 1px solid var(--red); padding: 12px 16px; border-radius: 4px; }
+  footer { margin-top: 56px; font-weight: 300; text-transform: uppercase; letter-spacing: .08em; font-size: .8em; text-align: center; color: #555; }
+</style>
+</head>
+<body>
+<main id="content"><p id="status">Loading report…</p></main>
+
+<!-- Pinned versions (each older than 14 days when pinned) -->
+<script src="https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js"></script>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs';
+
+  // Which markdown file to show: default is the report next to this page; ?md=other.md picks another relative .md file.
+  const DEFAULT_MD = 'Holoforge_Libraries_Technical_Report.md';
+  const asked = new URLSearchParams(location.search).get('md');
+  const src = asked && /^[\w.\-\/]+\.md$/.test(asked) && !asked.includes('..') && !asked.startsWith('/') ? asked : DEFAULT_MD;
+
+  const root = document.getElementById('content');
+  const fail = (msg) => { root.innerHTML = '<p id="status" class="err"></p>'; document.getElementById('status').textContent = msg; };
+
+  // GitHub-style heading ids, so links like (#10-things-worth-checking) work.
+  const slug = (t) => t.trim().toLowerCase().replace(/[^\p{L}\p{N}\s\-]/gu, '').replace(/\s+/g, '-');
+
+  try {
+    // no-store + a changing query string: after you push a new .md, a refresh always shows the new text
+    const res = await fetch(`${src}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Could not load ${src} (HTTP ${res.status}). It must sit in the same folder as this page.`);
+    const md = await res.text();
+
+    marked.setOptions({ gfm: true, breaks: false });
+    root.innerHTML = DOMPurify.sanitize(marked.parse(md), { ADD_ATTR: ['align'] });
+
+    // headings: ids + page title
+    const used = new Set();
+    root.querySelectorAll('h1,h2,h3,h4').forEach((h) => {
+      let id = slug(h.textContent), n = 1, base = id;
+      while (used.has(id)) id = `${base}-${n++}`;
+      used.add(id); h.id = id;
+    });
+    const h1 = root.querySelector('h1');
+    if (h1) document.title = h1.textContent;
+
+    // tables scroll inside their own box, never the whole page
+    root.querySelectorAll('table').forEach((t) => {
+      const w = document.createElement('div'); w.className = 'table-wrap';
+      t.parentNode.insertBefore(w, t); w.appendChild(t);
+    });
+
+    // ```mermaid blocks -> diagrams (text is taken from textContent, so it is never run as HTML)
+    const blocks = [...root.querySelectorAll('pre > code.language-mermaid')];
+    blocks.forEach((code) => {
+      const pre = code.parentElement;
+      const box = document.createElement('div'); box.className = 'mermaid-box';
+      const m = document.createElement('pre'); m.className = 'mermaid'; m.textContent = code.textContent;
+      box.appendChild(m); pre.replaceWith(box);
+    });
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base',
+      themeVariables: { primaryColor: '#eb1b26', primaryTextColor: '#ffffff', primaryBorderColor: '#a40e16',
+                        lineColor: '#000000', secondaryColor: '#cccccc', tertiaryColor: '#ffffff', fontFamily: 'Poppins, sans-serif' } });
+    await mermaid.run({ querySelector: 'pre.mermaid' });
+
+    const f = document.createElement('footer');
+    f.textContent = `Rendered live from ${src}`;
+    root.appendChild(f);
+
+    // jump to #section if the page was opened with one (the content did not exist when the browser first tried)
+    if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+  } catch (e) {
+    fail(e.message + (location.protocol === 'file:' ? ' (Opened as a file? Browsers block fetch() on file:// — use GitHub Pages or a local server.)' : ''));
+  }
+</script>
+</body>
+</html>
